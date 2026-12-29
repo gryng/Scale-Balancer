@@ -17,6 +17,7 @@
     "test": "tsx --test server/gameManager.test.ts"
   },
   "dependencies": {
+    "firebase": "^13.5.1",
     "peerjs": "^1.5.5",
     "qrcode": "^1.5.4",
     "react": "^19.0.0",

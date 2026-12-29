@@ -6,7 +6,7 @@
 ## 公開URL（GitHub Pages）
 
 - **プレイURL**：https://gryng.github.io/Scale-Balancer/
-- サーバー不要・参加者アカウント不要（PeerJS / WebRTC によるP2Pリアルタイム通信）
+- サーバー不要・参加者アカウント不要（Firebase Anonymous Auth + Cloud Firestore によるリアルタイム同期。`firestore.rules` に `scale_balancer_rooms` を定義）
 - `main` ブランチへのプッシュで GitHub Pages へ自動ビルド＆デプロイ（[deploy-pages.yml](.github/workflows/deploy-pages.yml)）
 
 ## 主な特徴

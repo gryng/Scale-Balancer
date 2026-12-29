@@ -1,6 +1,6 @@
 import { GameManager } from '../../server/gameManager';
 import { PersonalState, PublicRoomState } from '../../shared/types';
-import { SessionInfo } from './hooks/usePeerGame';
+import { SessionInfo } from './hooks/useFirestoreGame';
 
 export type PreviewScene =
   | 'gm_intro'

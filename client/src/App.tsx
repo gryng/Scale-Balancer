@@ -5,7 +5,7 @@ import { LobbyView } from './components/LobbyView';
 import { PlayerGameView } from './components/PlayerGameView';
 import { ResultsView } from './components/ResultsView';
 import { RulePresentationModal } from './components/RulePresentationModal';
-import { usePeerGame } from './hooks/usePeerGame';
+import { useFirestoreGame } from './hooks/useFirestoreGame';
 import { useSound } from './hooks/useSound';
 import { buildDevPreview, PreviewScene } from './devPreview';
 import { normalizeRoomCode } from '../../server/gameManager';
@@ -57,7 +57,7 @@ export const App: React.FC = () => {
     [initialParams.preview]
   );
   const sound = useSound(initialParams.autoBoard);
-  const game = usePeerGame(sound.play);
+  const game = useFirestoreGame(sound.play);
 
   const effectiveSession = devPreviewData?.session ?? game.session;
   const effectiveRoomState = devPreviewData?.roomState ?? game.roomState;
