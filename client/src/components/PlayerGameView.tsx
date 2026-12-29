@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { ChoiceKey, PersonalState, PublicCard, PublicRoomState } from '../../../shared/types';
+import { getPhaseGuide, getRoleMeta, ROUND_STEPS } from '../utils/gameFlow';
 import { BalanceScale } from './BalanceScale';
 import { TabletopCard } from './TabletopCard';
 import { BalancerVerdictShowcase, ChallengerVerdictShowcase } from './VerdictShowcase';
@@ -20,7 +21,7 @@ interface PlayerGameViewProps {
   onNextRound: () => void;
 }
 
-const PHONE_TILTS = [-2.2, 1.8, -1.5, 2.0, -1.8, 1.4];
+const PHONE_TILTS = [-2.0, 1.6, -1.4, 1.8, -1.6, 1.4];
 
 export const PlayerGameView: React.FC<PlayerGameViewProps> = ({
   roomState,
@@ -56,7 +57,7 @@ export const PlayerGameView: React.FC<PlayerGameViewProps> = ({
   const [themeInput, setThemeInput] = useState(serverThemeText);
   const [choiceAInput, setChoiceAInput] = useState('');
   const [choiceBInput, setChoiceBInput] = useState('');
-  const [pickedHandCard, setPickedHandCard] = useState<ChoiceKey | null>(null);
+  const [pickedChoice, setPickedChoice] = useState<ChoiceKey | null>(null);
   const [changingAnswer, setChangingAnswer] = useState(false);
 
   useEffect(() => {
@@ -66,7 +67,7 @@ export const PlayerGameView: React.FC<PlayerGameViewProps> = ({
   useEffect(() => {
     setChoiceAInput('');
     setChoiceBInput('');
-    setPickedHandCard(null);
+    setPickedChoice(null);
     setChangingAnswer(false);
   }, [roomState.phase, roomState.currentRound]);
 
@@ -77,11 +78,9 @@ export const PlayerGameView: React.FC<PlayerGameViewProps> = ({
     activeThemeSlot === 1 ? personal?.myAnswerTheme1 ?? null : personal?.myAnswerTheme2 ?? null;
   const responders = roomState.players.filter((p) => round.responderIds.includes(p.id));
   const isFinalRound = roomState.currentRound >= roomState.totalRounds;
-  const formatDelta = (delta: number) => (delta > 0 ? `+${delta}` : `${delta}`);
 
-  const theme1Cards = round.cards.filter((c) => c.slot === 1);
-  const theme2Cards = round.cards.filter((c) => c.slot === 2);
-  const unrevealedCount = round.cards.filter((c) => !c.revealed).length;
+  const theme1Answers = round.cards.filter((c) => c.slot === 1);
+  const theme2Answers = round.cards.filter((c) => c.slot === 2);
   const pending = round.pendingReveal;
 
   const selectedCard: PublicCard | null =
@@ -101,11 +100,25 @@ export const PlayerGameView: React.FC<PlayerGameViewProps> = ({
     return choice === 'A' ? t.choiceA ?? 'A' : t.choiceB ?? 'B';
   };
 
-  const roleBadge = isChallenger
-    ? { label: '挑戦者（A）', cls: 'tag--a' }
-    : isBalancer
-      ? { label: '調整師（B）', cls: 'tag--b' }
-      : { label: '回答者', cls: 'tag--brass' };
+  const roleMeta = getRoleMeta(role, round.targetHalfCount, roomState.config.balancerPoints);
+  const phaseGuide = getPhaseGuide(roomState);
+
+  const canDeclare = isChallenger || isHost;
+  const canRevealRemaining = isChallenger || isBalancer || isHost;
+
+  // Determine clearly whether THIS player needs to tap anything right now
+  const isMyActionTurn =
+    (roomState.phase === 'ROUND_INTRO' && (isChallenger || isHost)) ||
+    ((roomState.phase === 'THEME1_CHALLENGER' || roomState.phase === 'THEME2_CHALLENGER') &&
+      (isChallenger || isHost)) ||
+    ((roomState.phase === 'THEME1_BALANCER' || roomState.phase === 'THEME2_BALANCER') &&
+      (isBalancer || isHost)) ||
+    ((roomState.phase === 'THEME1_ANSWER' || roomState.phase === 'THEME2_ANSWER') &&
+      isResponder &&
+      (myAnswer === null || changingAnswer)) ||
+    (roomState.phase === 'REVEAL' && round.streakActive && !pending && canDeclare) ||
+    (roomState.phase === 'CHALLENGER_VERDICT' && canRevealRemaining) ||
+    (roomState.phase === 'ROUND_RESULT' && isHost);
 
   const handleChallengerSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -119,17 +132,14 @@ export const PlayerGameView: React.FC<PlayerGameViewProps> = ({
     onSubmitBalancerChoice(choiceBInput.trim());
   };
 
-  const handlePlaceHandCard = () => {
-    if (!pickedHandCard) return;
-    onSubmitAnswer(pickedHandCard);
-    setPickedHandCard(null);
+  const handleSubmitChoice = () => {
+    if (!pickedChoice) return;
+    onSubmitAnswer(pickedChoice);
+    setPickedChoice(null);
     setChangingAnswer(false);
   };
 
-  const canDeclare = isChallenger || isHost;
-  const canRevealRemaining = isChallenger || isBalancer || isHost;
-
-  const handlePhoneCardClick = (card: PublicCard) => {
+  const handlePhoneAnswerClick = (card: PublicCard) => {
     if (card.revealed || pending) return;
     if (roomState.phase === 'REVEAL' && round.streakActive && canDeclare) {
       onSelectCard(round.selectedCardId === card.cardId ? null : card.cardId);
@@ -140,60 +150,92 @@ export const PlayerGameView: React.FC<PlayerGameViewProps> = ({
 
   return (
     <main className="phone-tabletop">
-      {/* Subtle Floating Role & Round Ribbon */}
-      <div className="phone-role-ribbon">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span className="tag">
-            ROUND {round.roundNumber}/{round.totalRounds}
-          </span>
-          <span className={`tag ${roleBadge.cls}`}>あなた：{roleBadge.label}</span>
-        </div>
-        <span className="mono" style={{ fontSize: '0.74rem', fontWeight: 800, color: 'var(--ink-muted)' }}>
-          目標 {round.targetHalfCount}:{round.targetHalfCount}
-        </span>
-      </div>
-
-      {/* PHASE: ROUND_INTRO */}
-      {roomState.phase === 'ROUND_INTRO' && (
-        <section
-          style={{
-            flex: 1,
-            display: 'flex',
-            flexDirection: 'column',
-            justifyContent: 'center',
-            gap: 24,
-            textAlign: 'center',
-          }}
-        >
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <span className="hero-eyebrow">ROUND {round.roundNumber} ROLES</span>
-            <h1 style={{ fontSize: '1.5rem', fontWeight: 800 }}>今回の役職カード</h1>
+      {/* 1. UNMISTAKABLE ROLE IDENTITY BANNER (Always visible!) */}
+      <header className={`player-role-banner player-role-banner--${roleMeta.accent}`}>
+        <div className="player-role-banner-top">
+          <div className="player-role-identity">
+            <span className="player-role-icon" aria-hidden="true">
+              {roleMeta.icon}
+            </span>
+            <div className="player-role-texts">
+              <span className="player-role-kicker">ROUND {round.roundNumber} / {round.totalRounds} のあなたの役職</span>
+              <strong className="player-role-title">{roleMeta.title}</strong>
+            </div>
           </div>
 
-          <div className="role-strip" style={{ textAlign: 'left' }}>
-            <div className="role-badge-box role-badge-box--challenger">
-              <span className="role-badge-caption">挑戦者（選択肢A・連続推理）</span>
-              <span className="role-badge-name">
+          <span
+            className={`turn-state-pill ${
+              isMyActionTurn ? 'turn-state-pill--act' : 'turn-state-pill--wait'
+            }`}
+          >
+            {isMyActionTurn ? '👇 出番' : '☕ 待機'}
+          </span>
+        </div>
+        <p className="player-role-mission">{roleMeta.mission}</p>
+      </header>
+
+      {/* 2. COMPACT 5-STEP ROUND PROGRESS BAR */}
+      <nav className="step-rail step-rail--compact" aria-label="ラウンド進行">
+        {ROUND_STEPS.map((s) => {
+          const state =
+            s.index < phaseGuide.stepIndex
+              ? 'done'
+              : s.index === phaseGuide.stepIndex
+                ? 'active'
+                : 'upcoming';
+          return (
+            <div key={s.index} className={`step-node step-node--${state}`}>
+              <span className="step-dot">{state === 'done' ? '✓' : s.index}</span>
+              <span className="step-label">{s.shortLabel}</span>
+            </div>
+          );
+        })}
+      </nav>
+
+      {/* ==================== STEP 1: ROUND_INTRO (ROUND X SPLASH + PERSONAL ROLE) ==================== */}
+      {roomState.phase === 'ROUND_INTRO' && (
+        <section className="phone-stage-stack">
+          <div className="round-splash-card">
+            <span className="round-splash-eyebrow">NEW ROUND</span>
+            <h1 className="round-splash-num">ROUND {round.roundNumber}</h1>
+            <p className="round-splash-sub">
+              全 {round.totalRounds} ラウンド中 {round.roundNumber} ラウンド目
+            </p>
+          </div>
+
+          {/* Giant Personal Role Spotlight */}
+          <div className={`my-role-spotlight my-role-spotlight--${roleMeta.accent}`}>
+            <span className="my-role-spotlight-kicker">今回のあなたの役職</span>
+            <div className="my-role-spotlight-main">
+              <span aria-hidden="true">{roleMeta.icon}</span>
+              <span>{roleMeta.title}</span>
+            </div>
+            <p className="my-role-spotlight-desc">{roleMeta.mission}</p>
+          </div>
+
+          {/* All Roles Summary */}
+          <div className="role-summary-strip">
+            <div className="role-summary-row">
+              <span className="tag tag--a">🔥 挑戦者</span>
+              <strong>
                 {round.challengerName}
                 {isChallenger ? '（あなた）' : ''}
-              </span>
+              </strong>
             </div>
-            <div className="role-badge-box role-badge-box--balancer">
-              <span className="role-badge-caption">調整師（選択肢B・50/50）</span>
-              <span className="role-badge-name">
+            <div className="role-summary-row">
+              <span className="tag tag--b">⚖ 調整師</span>
+              <strong>
                 {round.balancerName}
                 {isBalancer ? '（あなた）' : ''}
+              </strong>
+            </div>
+            <div className="role-summary-row">
+              <span className="tag tag--brass">✋ 回答者</span>
+              <span style={{ fontWeight: 700, fontSize: '0.84rem' }}>
+                {responders.map((r) => r.name).join('・')}
               </span>
             </div>
           </div>
-
-          <p className="field-hint" style={{ padding: '0 8px' }}>
-            {isChallenger
-              ? '2つのテーマで選択肢Aをカードに記入し、最後に全員のカードを連続で推理しましょう！'
-              : isBalancer
-                ? `2テーマ合計で A ${round.targetHalfCount}：B ${round.targetHalfCount} になるよう、対抗カードBを書き込みましょう！`
-                : '2つのテーマで「自分に正直な方」の手札を1枚選んで場へ伏せましょう！'}
-          </p>
 
           {isChallenger || isHost ? (
             <button
@@ -202,32 +244,42 @@ export const PlayerGameView: React.FC<PlayerGameViewProps> = ({
               className="btn btn-primary btn-full btn-lg"
               onClick={onProceedFromIntro}
             >
-              テーマ1のカードを開く
+              お題1をはじめる ▶
             </button>
           ) : (
-            <p className="field-hint">挑戦者（{round.challengerName}）の開始を待っています…</p>
+            <div className="wait-card" role="status">
+              <span className="wait-card-badge">☕ 今は操作不要（待機中）</span>
+              <strong className="wait-card-title">
+                挑戦者「{round.challengerName}」の開始を待っています
+              </strong>
+              <p className="wait-card-desc">
+                お題1が始まるまで、画面はそのままでお待ちください。
+              </p>
+            </div>
           )}
         </section>
       )}
 
-      {/* PHASE: THEME*_CHALLENGER — Write directly onto Physical Theme Card & Coral Red A Card */}
+      {/* ==================== STEP 2 & 3A: CHALLENGER WRITES CHOICE A ==================== */}
       {(roomState.phase === 'THEME1_CHALLENGER' || roomState.phase === 'THEME2_CHALLENGER') && (
-        <section style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 22 }}>
+        <section className="phone-stage-stack">
           {activeThemeSlot === 2 && (
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'center' }}>
-              <span className="tag">テーマ1：{round.theme1.themeText}</span>
+            <div className="prev-theme-pill">
+              <span className="tag">お題1 完了</span>
+              <span>{round.theme1.themeText}</span>
               <span className="tag tag--a">A: {round.theme1.choiceA}</span>
               <span className="tag tag--b">B: {round.theme1.choiceB}</span>
             </div>
           )}
 
           {isChallenger || isHost ? (
-            <form
-              onSubmit={handleChallengerSubmit}
-              style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 22 }}
-            >
-              {/* Physical Cream Theme Card (editable + reroll dice) */}
-              <div className="write-card write-card--theme" style={{ transform: 'rotate(0.8deg)' }}>
+            <form onSubmit={handleChallengerSubmit} className="phone-stage-stack">
+              <div className="turn-prompt-banner turn-prompt-banner--a">
+                👇 あなたの出番！ お題{activeThemeSlot}と【選択肢A】を決めよう
+              </div>
+
+              {/* Theme Input Plaque */}
+              <div className="write-card write-card--theme">
                 <div className="write-card-inner">
                   <div
                     style={{
@@ -238,14 +290,14 @@ export const PlayerGameView: React.FC<PlayerGameViewProps> = ({
                       gap: 8,
                     }}
                   >
-                    <span className="write-card-label">THEME CARD {activeThemeSlot} / 2</span>
+                    <span className="write-card-label">お題 {activeThemeSlot} / 2（自由に変更OK）</span>
                     <button
                       type="button"
                       id="btn-reroll-theme"
                       className="btn btn-secondary btn-sm"
                       onClick={onRerollTheme}
                     >
-                      🎲 引き直す
+                      🎲 別のお題
                     </button>
                   </div>
                   <textarea
@@ -255,20 +307,20 @@ export const PlayerGameView: React.FC<PlayerGameViewProps> = ({
                     maxLength={60}
                     value={themeInput}
                     onChange={(e) => setThemeInput(e.target.value.replace(/\r?\n/g, ''))}
-                    placeholder="お題をカードに記入…"
-                    aria-label="テーマ"
+                    placeholder="お題を入力…"
+                    aria-label="お題"
                     style={{ resize: 'none', lineHeight: 1.4 }}
                     required
                   />
                 </div>
               </div>
 
-              {/* Physical Coral Red A Playing Card (write directly on card face!) */}
-              <div className="write-card write-card--a" style={{ transform: 'rotate(-1.8deg)' }}>
+              {/* Coral Red Choice A Input Plaque */}
+              <div className="write-card write-card--a">
                 <div className="write-card-inner">
                   <span className="tcard-corner-idx tcard-corner-idx--tl">A</span>
                   <span className="tcard-corner-idx tcard-corner-idx--br">A</span>
-                  <span className="write-card-label">挑戦者のカード A に書き込む</span>
+                  <span className="write-card-label">挑戦者の【選択肢 A】を入力</span>
                   <input
                     id="input-choice-a"
                     className="card-ink-input"
@@ -280,8 +332,8 @@ export const PlayerGameView: React.FC<PlayerGameViewProps> = ({
                     aria-label="選択肢A"
                     required
                   />
-                  <span style={{ fontSize: '0.74rem', opacity: 0.88 }}>
-                    カードに直接書き込んで調整師へ渡します
+                  <span style={{ fontSize: '0.75rem', opacity: 0.9 }}>
+                    決めたら調整師（{round.balancerName}）へバトンタッチします
                   </span>
                 </div>
               </div>
@@ -290,70 +342,69 @@ export const PlayerGameView: React.FC<PlayerGameViewProps> = ({
                 type="submit"
                 id="btn-submit-choice-a"
                 className="btn btn-choice-a btn-full btn-lg"
-                style={{ marginTop: 'auto' }}
                 disabled={!themeInput.trim() || !choiceAInput.trim()}
               >
-                この A カードを場に出す
+                選択肢Aを決定する ▶
               </button>
             </form>
           ) : (
-            <div
-              style={{
-                flex: 1,
-                display: 'flex',
-                flexDirection: 'column',
-                justifyContent: 'center',
-                gap: 20,
-                textAlign: 'center',
-              }}
-            >
+            <div className="phone-stage-stack">
               <div className="physical-theme-card">
-                <span className="theme-card-kicker">THEME {activeThemeSlot} / 2</span>
+                <span className="theme-card-kicker">お題 {activeThemeSlot} / 2</span>
                 <div className="theme-card-heading">
-                  {activeTheme.themeText || 'テーマを選んでいます…'}
+                  {activeTheme.themeText || 'お題を選んでいます…'}
                 </div>
               </div>
-              <p className="field-hint">
-                挑戦者（{round.challengerName}）が選択肢Aをカードに書き込んでいます…
-              </p>
+
+              <div className="wait-card" role="status">
+                <span className="wait-card-badge">☕ 今は操作不要（待機中）</span>
+                <strong className="wait-card-title">
+                  ⏳ 挑戦者「{round.challengerName}」が【選択肢A】を考えています
+                </strong>
+                <p className="wait-card-desc">
+                  {isBalancer
+                    ? '選択肢Aが決まったら、次はあなたの出番（対抗の選択肢B）です！'
+                    : '選択肢AとBが決まったら、あなたの回答タイムになります。そのままお待ちください。'}
+                </p>
+              </div>
             </div>
           )}
         </section>
       )}
 
-      {/* PHASE: THEME*_BALANCER — Challenger's A Card on Mat + Write directly onto Turquoise B Card */}
+      {/* ==================== STEP 2 & 3B: BALANCER WRITES CHOICE B ==================== */}
       {(roomState.phase === 'THEME1_BALANCER' || roomState.phase === 'THEME2_BALANCER') && (
-        <section style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 20 }}>
+        <section className="phone-stage-stack">
           {activeThemeSlot === 2 && (
-            <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'center' }}>
-              <span className="tag">テーマ1参考：{round.theme1.themeText}</span>
+            <div className="prev-theme-pill">
+              <span className="tag">お題1 完了</span>
+              <span>{round.theme1.themeText}</span>
               <span className="tag tag--a">A: {round.theme1.choiceA}</span>
               <span className="tag tag--b">B: {round.theme1.choiceB}</span>
             </div>
           )}
 
-          {/* Theme + Challenger's Completed A Card resting on table */}
           <div className="physical-theme-card" style={{ padding: '16px 18px' }}>
-            <span className="theme-card-kicker">THEME {activeThemeSlot} / 2</span>
+            <span className="theme-card-kicker">お題 {activeThemeSlot} / 2</span>
             <div className="theme-card-heading" style={{ fontSize: '1.25rem' }}>
               {activeTheme.themeText}
             </div>
             <span className="tag tag--a" style={{ fontSize: '0.88rem', padding: '5px 14px', marginTop: 4 }}>
-              挑戦者のカード A：{activeTheme.choiceA}
+              挑戦者の選択肢 A：{activeTheme.choiceA}
             </span>
           </div>
 
           {isBalancer || isHost ? (
-            <form
-              onSubmit={handleBalancerSubmit}
-              style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 20 }}
-            >
-              {/* Physical Turquoise B Playing Card (write directly on card face!) */}
-              <div className="write-card write-card--b" style={{ transform: 'rotate(1.6deg)' }}>
-                <div className="write-card-inner" style={{ minHeight: 236 }}>
+            <form onSubmit={handleBalancerSubmit} className="phone-stage-stack">
+              <div className="turn-prompt-banner turn-prompt-banner--b">
+                👇 あなたの出番！ 半々に割れそうな【選択肢B】を決めよう
+              </div>
+
+              <div className="write-card write-card--b">
+                <div className="write-card-inner" style={{ minHeight: 214 }}>
                   <span className="tcard-corner-idx tcard-corner-idx--tl">B</span>
                   <span className="tcard-corner-idx tcard-corner-idx--br">B</span>
-                  <span className="write-card-label">調整師の対抗カード B に書き込む</span>
+                  <span className="write-card-label">調整師の対抗【選択肢 B】を入力</span>
                   <input
                     id="input-choice-b"
                     className="card-ink-input"
@@ -365,8 +416,8 @@ export const PlayerGameView: React.FC<PlayerGameViewProps> = ({
                     aria-label="選択肢B"
                     required
                   />
-                  <span style={{ fontSize: '0.74rem', opacity: 0.88 }}>
-                    合計 {round.targetHalfCount}:{round.targetHalfCount} を狙う一手を記入
+                  <span style={{ fontSize: '0.75rem', opacity: 0.9 }}>
+                    2問合計で A {round.targetHalfCount}：B {round.targetHalfCount} を狙おう！
                   </span>
                 </div>
               </div>
@@ -375,64 +426,63 @@ export const PlayerGameView: React.FC<PlayerGameViewProps> = ({
                 type="submit"
                 id="btn-submit-choice-b"
                 className="btn btn-choice-b btn-full btn-lg"
-                style={{ marginTop: 'auto' }}
                 disabled={!choiceBInput.trim()}
               >
-                この B カードを場に出す
+                選択肢Bを決定する ▶
               </button>
             </form>
           ) : (
-            <div style={{ textAlign: 'center', padding: '24px 10px' }}>
-              <p className="field-hint">
-                調整師（{round.balancerName}）が「{activeTheme.choiceA}」に対抗する B カードを書き込んでいます…
+            <div className="wait-card" role="status">
+              <span className="wait-card-badge">☕ 今は操作不要（待機中）</span>
+              <strong className="wait-card-title">
+                ⏳ 調整師「{round.balancerName}」が対抗の【選択肢B】を考えています
+              </strong>
+              <p className="wait-card-desc">
+                {isResponder
+                  ? '選択肢Bが決まったら、すぐあなたの回答タイムです！'
+                  : '対抗案が決まるまで、そのままお待ちください。'}
               </p>
             </div>
           )}
         </section>
       )}
 
-      {/* PHASE: THEME*_ANSWER — FANNED 2-CARD HAND FOR RESPONDERS! */}
+      {/* ==================== STEP 2 & 3C: RESPONDERS PICK A OR B ==================== */}
       {(roomState.phase === 'THEME1_ANSWER' || roomState.phase === 'THEME2_ANSWER') && (
-        <section style={{ flex: 1, display: 'flex', flexDirection: 'column', gap: 20 }}>
-          {/* Physical Theme Card resting at top of mat */}
+        <section className="phone-stage-stack">
           <div className="physical-theme-card">
-            <span className="theme-card-kicker">THEME {activeThemeSlot} / 2</span>
+            <span className="theme-card-kicker">お題 {activeThemeSlot} / 2</span>
             <h1 className="theme-card-heading">{activeTheme.themeText}</h1>
           </div>
 
           {isResponder ? (
             myAnswer === null || changingAnswer ? (
-              <div className="hand-stage">
-                <p
-                  className="field-hint"
-                  style={{ textAlign: 'center', fontWeight: 700, color: 'var(--ink-primary)' }}
-                >
-                  {pickedHandCard
-                    ? `「${pickedHandCard === 'A' ? activeTheme.choiceA : activeTheme.choiceB}」を持ち上げています`
-                    : '手札の2枚から、正直な方のカードをタップして選ぼう'}
-                </p>
+              <div className="hand-stage" style={{ gap: 14 }}>
+                <div className="turn-prompt-banner turn-prompt-banner--brass" style={{ width: '100%' }}>
+                  👇 あなたの出番！ 好きな方をタップ
+                </div>
 
-                {/* Fanned 2-Card Physical Hand */}
-                <div className="hand-fan" role="group" aria-label="2枚の手札から選択">
+                {/* Fanned 2-Choice Tactile Selector */}
+                <div className="hand-fan" role="group" aria-label="選択肢AとBから選ぶ">
                   <button
                     type="button"
                     id="btn-answer-a"
                     className={[
                       'hand-card',
                       'hand-card--left',
-                      pickedHandCard === 'A' ? 'hand-card--picked' : '',
-                      pickedHandCard === 'B' ? 'hand-card--dimmed' : '',
+                      pickedChoice === 'A' ? 'hand-card--picked' : '',
+                      pickedChoice === 'B' ? 'hand-card--dimmed' : '',
                     ]
                       .filter(Boolean)
                       .join(' ')}
-                    onClick={() => setPickedHandCard((prev) => (prev === 'A' ? null : 'A'))}
+                    onClick={() => setPickedChoice((prev) => (prev === 'A' ? null : 'A'))}
                   >
                     <div className="hand-card-face hand-card-face--a">
                       <span className="tcard-corner-idx tcard-corner-idx--tl">A</span>
                       <span className="tcard-corner-idx tcard-corner-idx--br">A</span>
                       <span className="hand-card-suit">A</span>
                       <span className="hand-card-text">{activeTheme.choiceA}</span>
-                      <span className="hand-card-foot">CHOICE A</span>
+                      <span className="hand-card-foot">選択肢 A</span>
                     </div>
                   </button>
 
@@ -442,41 +492,40 @@ export const PlayerGameView: React.FC<PlayerGameViewProps> = ({
                     className={[
                       'hand-card',
                       'hand-card--right',
-                      pickedHandCard === 'B' ? 'hand-card--picked' : '',
-                      pickedHandCard === 'A' ? 'hand-card--dimmed' : '',
+                      pickedChoice === 'B' ? 'hand-card--picked' : '',
+                      pickedChoice === 'A' ? 'hand-card--dimmed' : '',
                     ]
                       .filter(Boolean)
                       .join(' ')}
-                    onClick={() => setPickedHandCard((prev) => (prev === 'B' ? null : 'B'))}
+                    onClick={() => setPickedChoice((prev) => (prev === 'B' ? null : 'B'))}
                   >
                     <div className="hand-card-face hand-card-face--b">
                       <span className="tcard-corner-idx tcard-corner-idx--tl">B</span>
                       <span className="tcard-corner-idx tcard-corner-idx--br">B</span>
                       <span className="hand-card-suit">B</span>
                       <span className="hand-card-text">{activeTheme.choiceB}</span>
-                      <span className="hand-card-foot">CHOICE B</span>
+                      <span className="hand-card-foot">選択肢 B</span>
                     </div>
                   </button>
                 </div>
 
-                {/* Confirm Play Card Face-Down */}
                 <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 10 }}>
                   <button
                     type="button"
                     id="btn-confirm-hand-card"
                     className={`btn btn-full btn-lg ${
-                      pickedHandCard === 'A'
+                      pickedChoice === 'A'
                         ? 'btn-choice-a'
-                        : pickedHandCard === 'B'
+                        : pickedChoice === 'B'
                           ? 'btn-choice-b'
                           : 'btn-primary'
                     }`}
-                    disabled={!pickedHandCard}
-                    onClick={handlePlaceHandCard}
+                    disabled={!pickedChoice}
+                    onClick={handleSubmitChoice}
                   >
-                    {pickedHandCard
-                      ? `「${pickedHandCard === 'A' ? activeTheme.choiceA : activeTheme.choiceB}」を伏せて場に出す`
-                      : 'まず手札のカードをタップ'}
+                    {pickedChoice
+                      ? `「${pickedChoice === 'A' ? activeTheme.choiceA : activeTheme.choiceB}」に決定して送る`
+                      : 'まず A か B をタップ！'}
                   </button>
                   {changingAnswer && (
                     <button
@@ -485,7 +534,7 @@ export const PlayerGameView: React.FC<PlayerGameViewProps> = ({
                       style={{ alignSelf: 'center' }}
                       onClick={() => {
                         setChangingAnswer(false);
-                        setPickedHandCard(null);
+                        setPickedChoice(null);
                       }}
                     >
                       変更せずに戻る
@@ -494,101 +543,64 @@ export const PlayerGameView: React.FC<PlayerGameViewProps> = ({
                 </div>
               </div>
             ) : (
-              /* Placed Face-Down Card Resting on the Mat */
-              <div
-                style={{
-                  flex: 1,
-                  display: 'flex',
-                  flexDirection: 'column',
-                  alignItems: 'center',
-                  justifyContent: 'center',
-                  gap: 20,
-                  textAlign: 'center',
-                }}
-              >
-                <div
-                  className="tcard-scene"
-                  style={{ transform: 'rotate(-2deg)', pointerEvents: 'none' }}
-                  aria-hidden="true"
-                >
-                  <div className="tcard-inner">
-                    <div className="tcard-face tcard-back">
-                      <div className="tcard-back-inner">
-                        <span className="mono" style={{ fontSize: '0.68rem', color: '#e6c278' }}>
-                          THEME {activeThemeSlot}
-                        </span>
-                        <div className="tcard-back-emblem">⚖</div>
-                        <div className="tcard-back-nameplate">伏せ完了 ✓</div>
-                        <span style={{ fontSize: '0.64rem', color: '#f6c945' }}>SECRET</span>
-                      </div>
-                    </div>
-                  </div>
-                </div>
-
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  <strong style={{ fontSize: '1.05rem' }}>
-                    カードを場に伏せました（{activeTheme.answeredPlayerIds.length} / {round.responderIds.length}）
-                  </strong>
-                  <p className="field-hint">スマホを置いて、みんなのリアクションを楽しもう！</p>
-                </div>
-
+              <div className="wait-card wait-card--done" role="status">
+                <span className="wait-card-badge wait-card-badge--done">✅ 回答完了！ 今は操作不要</span>
+                <div className="secret-seal-circle" aria-hidden="true">🔒</div>
+                <strong className="wait-card-title">
+                  あなたの答えを秘密で送信しました（{activeTheme.answeredPlayerIds.length} / {round.responderIds.length}人）
+                </strong>
+                <p className="wait-card-desc">
+                  全員が答え終わるまでそのまま待機でOK！ 画面は隠されているので周囲に見られても安心です。
+                </p>
                 <button
                   type="button"
                   id="btn-change-answer"
                   className="btn btn-secondary btn-sm"
                   onClick={() => {
-                    setPickedHandCard(myAnswer);
+                    setPickedChoice(myAnswer);
                     setChangingAnswer(true);
                   }}
                 >
-                  手札に戻して選び直す
+                  答えを選び直す
                 </button>
               </div>
             )
           ) : (
-            /* Challenger / Balancer Watching Responders Place Their Cards */
-            <div
-              style={{
-                flex: 1,
-                display: 'flex',
-                flexDirection: 'column',
-                justifyContent: 'center',
-                alignItems: 'center',
-                gap: 22,
-              }}
-            >
-              <div style={{ display: 'flex', gap: 14, width: '100%', justifyContent: 'center' }}>
-                <div className="write-card write-card--a" style={{ flex: 1, transform: 'rotate(-2deg)' }}>
-                  <div className="write-card-inner" style={{ minHeight: 132, padding: '16px 10px' }}>
-                    <span className="tcard-corner-idx tcard-corner-idx--tl">A</span>
-                    <div style={{ fontSize: '1.22rem', fontWeight: 800, textAlign: 'center' }}>
-                      {activeTheme.choiceA}
-                    </div>
-                  </div>
+            <div className="phone-stage-stack">
+              <div className="choice-versus-row">
+                <div className="choice-versus-pill choice-versus-pill--a">
+                  <span className="choice-versus-letter">A</span>
+                  <strong>{activeTheme.choiceA}</strong>
                 </div>
-                <div className="write-card write-card--b" style={{ flex: 1, transform: 'rotate(2deg)' }}>
-                  <div className="write-card-inner" style={{ minHeight: 132, padding: '16px 10px' }}>
-                    <span className="tcard-corner-idx tcard-corner-idx--tl">B</span>
-                    <div style={{ fontSize: '1.22rem', fontWeight: 800, textAlign: 'center' }}>
-                      {activeTheme.choiceB}
-                    </div>
-                  </div>
+                <span className="choice-versus-vs">VS</span>
+                <div className="choice-versus-pill choice-versus-pill--b">
+                  <span className="choice-versus-letter">B</span>
+                  <strong>{activeTheme.choiceB}</strong>
                 </div>
               </div>
-              <p className="field-hint" style={{ textAlign: 'center' }}>
-                回答者が手札から1枚選んで伏せています…
-              </p>
+
+              <div className="wait-card" role="status">
+                <span className="wait-card-badge">☕ 今は操作不要（待機中）</span>
+                <strong className="wait-card-title">
+                  ⏳ 回答者のみなさんが選んでいます（{activeTheme.answeredPlayerIds.length} / {round.responderIds.length}人）
+                </strong>
+                <p className="wait-card-desc">
+                  {activeThemeSlot === 1
+                    ? '全員が答え終わると、自動でお題2へ進みます。'
+                    : '全員が答え終わると、いよいよ推理タイムが始まります！'}
+                </p>
+              </div>
             </div>
           )}
 
-          {/* Responder Status Coasters */}
+          {/* Responder Live Status Chips */}
           <div className="responder-progress-grid">
             {responders.map((r) => {
               const done = activeTheme.answeredPlayerIds.includes(r.id);
               return (
                 <span key={r.id} className={`responder-chip ${done ? 'responder-chip--done' : ''}`}>
                   <span>{r.name}</span>
-                  <span>{done ? '✓ 伏せた' : '選択中…'}</span>
+                  <span>{done ? '✓ 回答済み' : '考え中…'}</span>
                 </span>
               );
             })}
@@ -596,11 +608,24 @@ export const PlayerGameView: React.FC<PlayerGameViewProps> = ({
         </section>
       )}
 
-      {/* PHASE: REVEAL, CHALLENGER_VERDICT (Act 1), & ROUND_RESULT (Act 2) ON SMARTPHONE */}
+      {/* ==================== STEP 4 & 5: REVEAL, ACT 1 VERDICT, & ACT 2 VERDICT ==================== */}
       {(roomState.phase === 'REVEAL' ||
         roomState.phase === 'CHALLENGER_VERDICT' ||
         roomState.phase === 'ROUND_RESULT') && (
-        <section style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 20 }}>
+        <section className="phone-stage-stack" style={{ alignItems: 'center' }}>
+          {/* Turn Banner during REVEAL */}
+          {roomState.phase === 'REVEAL' && (
+            canDeclare ? (
+              <div className="turn-prompt-banner turn-prompt-banner--a" style={{ width: '100%' }}>
+                👇 あなたの出番！ 下の「みんなの答え」から1人を選んで予想しよう
+              </div>
+            ) : (
+              <div className="wait-inline-pill" role="status">
+                👀 観戦中（操作不要）：挑戦者「{round.challengerName}」が予想しています！
+              </div>
+            )
+          )}
+
           {roomState.phase === 'REVEAL' && (
             <div
               className={[
@@ -626,24 +651,24 @@ export const PlayerGameView: React.FC<PlayerGameViewProps> = ({
             compact
           />
 
-          {/* REVEAL: Suspense Plaque */}
+          {/* REVEAL: Drumroll Suspense */}
           {roomState.phase === 'REVEAL' && pending && (
             <div className="table-action-plaque">
-              <span className="tag tag--brass">🥁 カードをめくっています…！</span>
+              <span className="tag tag--brass">🥁 答えをオープンしています…！</span>
               <div style={{ fontWeight: 800 }}>
-                {pending.playerName} さん（テーマ{pending.slot}）
+                {pending.playerName} さん（お題{pending.slot}）
               </div>
               <span className={`tag ${pending.predictedChoice === 'A' ? 'tag--a' : 'tag--b'}`}>
-                宣言：{pending.predictedChoice}「{getChoiceText(pending.slot, pending.predictedChoice)}」
+                予想：{pending.predictedChoice}「{getChoiceText(pending.slot, pending.predictedChoice)}」
               </span>
             </div>
           )}
 
-          {/* REVEAL: Challenger Declaration Plaque */}
+          {/* REVEAL: Challenger Declaration Box */}
           {roomState.phase === 'REVEAL' && !pending && round.streakActive && selectedCard && selectedTheme && (
             <div className="table-action-plaque">
               <div style={{ fontSize: '0.96rem', fontWeight: 800 }}>
-                {selectedCard.playerName} さん ／ テーマ{selectedCard.slot}「{selectedTheme.themeText}」
+                {selectedCard.playerName} さん ／ お題{selectedCard.slot}「{selectedTheme.themeText}」
               </div>
               {canDeclare ? (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10, width: '100%' }}>
@@ -653,7 +678,7 @@ export const PlayerGameView: React.FC<PlayerGameViewProps> = ({
                     className="btn btn-choice-a btn-full btn-lg"
                     onClick={() => onDeclareAndFlip(selectedCard.cardId, 'A')}
                   >
-                    A「{selectedTheme.choiceA}」を宣言してめくる！
+                    A「{selectedTheme.choiceA}」と予想して開く！
                   </button>
                   <button
                     type="button"
@@ -661,11 +686,13 @@ export const PlayerGameView: React.FC<PlayerGameViewProps> = ({
                     className="btn btn-choice-b btn-full btn-lg"
                     onClick={() => onDeclareAndFlip(selectedCard.cardId, 'B')}
                   >
-                    B「{selectedTheme.choiceB}」を宣言してめくる！
+                    B「{selectedTheme.choiceB}」と予想して開く！
                   </button>
                 </div>
               ) : (
-                <p className="field-hint">挑戦者（{round.challengerName}）の宣言を待っています…</p>
+                <p className="field-hint">
+                  ☕ 挑戦者「{round.challengerName}」が予想を宣言するのを待っています…
+                </p>
               )}
             </div>
           )}
@@ -691,15 +718,15 @@ export const PlayerGameView: React.FC<PlayerGameViewProps> = ({
             />
           )}
 
-          {/* Theme 1 & 2 Physical 3D Cards on the Phone Mat */}
+          {/* Theme 1 & 2 Answers Grid */}
           {[
-            { slot: 1 as const, theme: round.theme1, cards: theme1Cards },
-            { slot: 2 as const, theme: round.theme2, cards: theme2Cards },
-          ].map(({ slot, theme, cards }) => (
-            <div key={slot} style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 12 }}>
+            { slot: 1 as const, theme: round.theme1, answers: theme1Answers },
+            { slot: 2 as const, theme: round.theme2, answers: theme2Answers },
+          ].map(({ slot, theme, answers }) => (
+            <div key={slot} style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 10 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
                 <span style={{ fontSize: '0.86rem', fontWeight: 800 }}>
-                  テーマ{slot}：{theme.themeText}
+                  お題{slot}：{theme.themeText}
                 </span>
                 <div style={{ display: 'flex', gap: 6 }}>
                   <span className="tag tag--a">A: {theme.choiceA}</span>
@@ -707,8 +734,8 @@ export const PlayerGameView: React.FC<PlayerGameViewProps> = ({
                 </div>
               </div>
 
-              <div className="gm-zone-cards" style={{ gap: 14 }}>
-                {cards.map((card, idx) => {
+              <div className="gm-zone-cards" style={{ gap: 12 }}>
+                {answers.map((card, idx) => {
                   const isSuspense = pending?.cardId === card.cardId;
                   const isSelected = !isSuspense && round.selectedCardId === card.cardId;
                   const interactive =
@@ -727,7 +754,7 @@ export const PlayerGameView: React.FC<PlayerGameViewProps> = ({
                       interactive={interactive}
                       tiltDeg={PHONE_TILTS[(slot * 2 + idx) % PHONE_TILTS.length]}
                       compact
-                      onClick={() => handlePhoneCardClick(card)}
+                      onClick={() => handlePhoneAnswerClick(card)}
                     />
                   );
                 })}

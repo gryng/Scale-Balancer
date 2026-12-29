@@ -3,6 +3,8 @@ import { PersonalState, PublicRoomState } from '../../shared/types';
 import { SessionInfo } from './hooks/usePeerGame';
 
 export type PreviewScene =
+  | 'gm_intro'
+  | 'gm_theme_answer'
   | 'gm_reveal'
   | 'gm_miss'
   | 'gm_perfect'
@@ -10,6 +12,8 @@ export type PreviewScene =
   | 'gm_fail'
   | 'gm_overweight_a'
   | 'gm_overweight_b'
+  | 'player_intro'
+  | 'player_wait'
   | 'player_write'
   | 'player_answer'
   | 'player_challenger';
@@ -31,9 +35,6 @@ export function buildDevPreview(scene: PreviewScene): {
   const p4 = gm.joinRoom('s4', 'DEMO', 'デイブ');
   const p5 = gm.joinRoom('s5', 'DEMO', 'エヴァ');
 
-  gm.startGame('host-gm', 'DEMO');
-  gm.proceedFromIntro('s1', 'DEMO');
-
   const monitorSession: SessionInfo = {
     roomCode: 'DEMO',
     role: 'monitor',
@@ -42,6 +43,56 @@ export function buildDevPreview(scene: PreviewScene): {
     token: 'demo',
     isHost: true,
   };
+
+  gm.startGame('host-gm', 'DEMO');
+
+  if (scene === 'gm_intro') {
+    const roomState = gm.getPublicState('DEMO')!;
+    gm.destroy();
+    return { session: monitorSession, roomState, personal: null };
+  }
+
+  if (scene === 'player_intro') {
+    // Show ROUND_INTRO from Balancer (Bob)'s phone!
+    const playerId = p2.ok ? p2.playerId : null;
+    const roomState = gm.getPublicState('DEMO')!;
+    const personal = playerId ? gm.getPersonalState('DEMO', playerId) : null;
+    gm.destroy();
+    return {
+      session: {
+        roomCode: 'DEMO',
+        role: 'player',
+        playerId,
+        playerName: 'ボブ',
+        token: 'demo',
+        isHost: false,
+      },
+      roomState,
+      personal,
+    };
+  }
+
+  gm.proceedFromIntro('s1', 'DEMO');
+
+  if (scene === 'player_wait') {
+    // Show Responder (Charlie) waiting while Challenger types Theme 1 Choice A!
+    const playerId = p3.ok ? p3.playerId : null;
+    const roomState = gm.getPublicState('DEMO')!;
+    const personal = playerId ? gm.getPersonalState('DEMO', playerId) : null;
+    gm.destroy();
+    return {
+      session: {
+        roomCode: 'DEMO',
+        role: 'player',
+        playerId,
+        playerName: 'チャーリー',
+        token: 'demo',
+        isHost: false,
+      },
+      roomState,
+      personal,
+    };
+  }
 
   if (scene === 'gm_overweight_a') {
     const p3Id = p3.ok ? p3.playerId : '';
@@ -175,6 +226,14 @@ export function buildDevPreview(scene: PreviewScene): {
 
   gm.submitChallengerChoice('s1', 'DEMO', '好きな色', '黒');
   gm.submitBalancerChoice('s2', 'DEMO', '青');
+
+  if (scene === 'gm_theme_answer') {
+    gm.submitAnswer('s4', 'DEMO', 'A');
+    gm.submitAnswer('s5', 'DEMO', 'B');
+    const roomState = gm.getPublicState('DEMO')!;
+    gm.destroy();
+    return { session: monitorSession, roomState, personal: null };
+  }
 
   if (scene === 'player_answer') {
     gm.submitAnswer('s4', 'DEMO', 'A');

@@ -48,12 +48,12 @@ export const TabletopCard: React.FC<TabletopCardProps> = ({
         transform: !isSelected && !isSuspense ? `rotate(${tiltDeg}deg)` : undefined,
         opacity: 1,
       }}
-      aria-label={`${card.playerName} テーマ${card.slot} ${
-        card.revealed && actualChoice ? `${actualChoice} ${choiceLabel}` : '伏せカード'
+      aria-label={`${card.playerName} お題${card.slot} ${
+        card.revealed && actualChoice ? `${actualChoice} ${choiceLabel}` : '伏せられた答え'
       }`}
     >
       <div className={`tcard-inner ${card.revealed ? 'tcard-inner--flipped' : ''}`}>
-        {/* BACK FACE (Ornate Linen/Gold Card Back) */}
+        {/* BACK FACE (Ornate Linen/Gold Tile Back) */}
         <div className="tcard-face tcard-back">
           <div className="tcard-back-inner">
             <span
@@ -61,15 +61,15 @@ export const TabletopCard: React.FC<TabletopCardProps> = ({
               style={{
                 fontSize: '0.66rem',
                 fontWeight: 800,
-                letterSpacing: '0.12em',
+                letterSpacing: '0.1em',
                 color: '#e6c278',
               }}
             >
-              THEME {card.slot}
+              お題 {card.slot}
             </span>
 
             <div className="tcard-back-emblem" aria-hidden="true">
-              {isSuspense ? '🥁' : '⚖'}
+              {isSuspense ? '🥁' : '🔒'}
             </div>
 
             <div className="tcard-back-nameplate">{card.playerName}</div>
@@ -78,17 +78,17 @@ export const TabletopCard: React.FC<TabletopCardProps> = ({
               style={{
                 fontSize: '0.64rem',
                 fontWeight: 800,
-                letterSpacing: '0.08em',
-                color: isSuspense || isSelected ? '#f6c945' : 'rgba(230, 194, 120, 0.72)',
+                letterSpacing: '0.04em',
+                color: isSuspense || isSelected ? '#f6c945' : 'rgba(230, 194, 120, 0.76)',
               }}
             >
               {isSuspense
-                ? 'OPENING…'
+                ? 'オープン中…'
                 : isSelected
                   ? '✦ 選択中'
                   : interactive
-                    ? 'タップして選択'
-                    : 'SECRET'}
+                    ? 'タップして予想'
+                    : 'ひみつ'}
             </span>
           </div>
         </div>

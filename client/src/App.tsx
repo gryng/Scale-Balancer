@@ -19,6 +19,8 @@ function parseUrlParams(): {
   const params = new URLSearchParams(window.location.search);
   const rawPreview = import.meta.env.DEV ? params.get('preview') : null;
   const validScenes: PreviewScene[] = [
+    'gm_intro',
+    'gm_theme_answer',
     'gm_reveal',
     'gm_miss',
     'gm_perfect',
@@ -26,6 +28,8 @@ function parseUrlParams(): {
     'gm_fail',
     'gm_overweight_a',
     'gm_overweight_b',
+    'player_intro',
+    'player_wait',
     'player_write',
     'player_answer',
     'player_challenger',
@@ -128,6 +132,12 @@ export const App: React.FC = () => {
 
   const isMonitor = effectiveSession?.role === 'monitor';
   const isHost = Boolean(effectiveSession?.isHost);
+  const isActiveGMTable = Boolean(
+    isMonitor &&
+      effectiveRoomState &&
+      effectiveRoomState.phase !== 'LOBBY' &&
+      effectiveRoomState.phase !== 'GAME_OVER'
+  );
 
   const handleLeave = () => {
     setMenuOpen(false);
@@ -136,26 +146,28 @@ export const App: React.FC = () => {
 
   return (
     <div className="app-shell">
-      <div className="floating-chrome">
-        <div className="brand-pill">
-          <span className="brand-emblem" aria-hidden="true">⚖</span>
-          <span className="brand-title">SCALE BALANCER</span>
-          {effectiveRoomState && <span className="room-chip">{effectiveRoomState.roomCode}</span>}
-          {effectiveSession && isMonitor && <span className="mode-chip">GM TABLE</span>}
-        </div>
+      {!isActiveGMTable && (
+        <div className="floating-chrome">
+          <div className="brand-pill">
+            <span className="brand-emblem" aria-hidden="true">⚖</span>
+            <span className="brand-title">SCALE BALANCER</span>
+            {effectiveRoomState && <span className="room-chip">{effectiveRoomState.roomCode}</span>}
+            {effectiveSession && isMonitor && <span className="mode-chip">GM TABLE</span>}
+          </div>
 
-        <button
-          type="button"
-          id="btn-open-menu"
-          className="menu-trigger"
-          onClick={() => setMenuOpen(true)}
-          aria-label="メニューを開く"
-          aria-expanded={menuOpen}
-        >
-          <span>MENU</span>
-          <span aria-hidden="true">☰</span>
-        </button>
-      </div>
+          <button
+            type="button"
+            id="btn-open-menu"
+            className="menu-trigger"
+            onClick={() => setMenuOpen(true)}
+            aria-label="メニューを開く"
+            aria-expanded={menuOpen}
+          >
+            <span>MENU</span>
+            <span aria-hidden="true">☰</span>
+          </button>
+        </div>
+      )}
 
       {/* Slide-Over Settings & Room Menu */}
       {menuOpen && (
@@ -345,6 +357,7 @@ export const App: React.FC = () => {
         <GMMonitorView
           roomState={effectiveRoomState}
           isHost={isHost}
+          onOpenMenu={() => setMenuOpen(true)}
           onProceedFromIntro={game.proceedFromIntro}
           onSelectCard={game.selectCard}
           onDeclareAndFlip={game.declareAndFlipCard}

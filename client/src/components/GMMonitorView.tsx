@@ -1,5 +1,6 @@
 import React from 'react';
 import { ChoiceKey, PublicCard, PublicRoomState } from '../../../shared/types';
+import { getPhaseGuide, ROUND_STEPS } from '../utils/gameFlow';
 import { BalanceScale } from './BalanceScale';
 import { TabletopCard } from './TabletopCard';
 import { BalancerVerdictShowcase, ChallengerVerdictShowcase } from './VerdictShowcase';
@@ -7,6 +8,7 @@ import { BalancerVerdictShowcase, ChallengerVerdictShowcase } from './VerdictSho
 interface GMMonitorViewProps {
   roomState: PublicRoomState;
   isHost: boolean;
+  onOpenMenu: () => void;
   onProceedFromIntro: () => void;
   onSelectCard: (cardId: string | null) => void;
   onDeclareAndFlip: (cardId: string, choice: ChoiceKey) => void;
@@ -15,11 +17,12 @@ interface GMMonitorViewProps {
   onNextRound: () => void;
 }
 
-const ORGANIC_TILTS = [-2.6, 1.8, -1.4, 2.4, -2.0, 1.5, -1.1, 2.1];
+const ORGANIC_TILTS = [-2.2, 1.6, -1.2, 2.0, -1.8, 1.4, -1.0, 1.8];
 
 export const GMMonitorView: React.FC<GMMonitorViewProps> = ({
   roomState,
   isHost,
+  onOpenMenu,
   onProceedFromIntro,
   onSelectCard,
   onDeclareAndFlip,
@@ -45,8 +48,8 @@ export const GMMonitorView: React.FC<GMMonitorViewProps> = ({
   const activeTheme = activeThemeSlot === 1 ? round.theme1 : round.theme2;
   const isFinalRound = roomState.currentRound >= roomState.totalRounds;
 
-  const theme1Cards = round.cards.filter((c) => c.slot === 1);
-  const theme2Cards = round.cards.filter((c) => c.slot === 2);
+  const theme1Answers = round.cards.filter((c) => c.slot === 1);
+  const theme2Answers = round.cards.filter((c) => c.slot === 2);
   const pending = round.pendingReveal;
 
   const selectedCard: PublicCard | null =
@@ -66,12 +69,21 @@ export const GMMonitorView: React.FC<GMMonitorViewProps> = ({
     return choice === 'A' ? t.choiceA ?? 'A' : t.choiceB ?? 'B';
   };
 
+  const phaseGuide = getPhaseGuide(roomState);
+
   const isTableArenaPhase =
     roomState.phase === 'REVEAL' ||
     roomState.phase === 'CHALLENGER_VERDICT' ||
     roomState.phase === 'ROUND_RESULT';
 
-  const handleCardClick = (card: PublicCard) => {
+  const isChallengerTyping =
+    roomState.phase === 'THEME1_CHALLENGER' || roomState.phase === 'THEME2_CHALLENGER';
+  const isBalancerTyping =
+    roomState.phase === 'THEME1_BALANCER' || roomState.phase === 'THEME2_BALANCER';
+  const isAnswering =
+    roomState.phase === 'THEME1_ANSWER' || roomState.phase === 'THEME2_ANSWER';
+
+  const handleAnswerTileClick = (card: PublicCard) => {
     if (!isHost || card.revealed || pending) return;
     if (roomState.phase === 'REVEAL' && round.streakActive) {
       onSelectCard(round.selectedCardId === card.cardId ? null : card.cardId);
@@ -80,15 +92,13 @@ export const GMMonitorView: React.FC<GMMonitorViewProps> = ({
     }
   };
 
-  const renderCardZone = (slot: 1 | 2, cards: PublicCard[]) => {
+  const renderAnswerZone = (slot: 1 | 2, answers: PublicCard[]) => {
     const themeObj = slot === 1 ? round.theme1 : round.theme2;
     return (
-      <section className="gm-table-zone" aria-label={`テーマ${slot}のカード場`}>
+      <section className="gm-table-zone" aria-label={`お題${slot}のみんなの答え`}>
         <div className="gm-zone-plaque">
-          <span className="theme-card-kicker">THEME {slot}</span>
-          <div style={{ fontSize: '0.96rem', fontWeight: 800, color: 'var(--ink-primary)' }}>
-            {themeObj.themeText}
-          </div>
+          <span className="theme-card-kicker">お題 {slot}</span>
+          <div className="gm-zone-theme-text">{themeObj.themeText}</div>
           <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', justifyContent: 'center' }}>
             <span className="tag tag--a">A: {themeObj.choiceA}</span>
             <span className="tag tag--b">B: {themeObj.choiceB}</span>
@@ -96,7 +106,7 @@ export const GMMonitorView: React.FC<GMMonitorViewProps> = ({
         </div>
 
         <div className="gm-zone-cards">
-          {cards.map((card, idx) => {
+          {answers.map((card, idx) => {
             const isSuspense = pending?.cardId === card.cardId;
             const isSelected = !isSuspense && round.selectedCardId === card.cardId;
             const interactive =
@@ -115,7 +125,7 @@ export const GMMonitorView: React.FC<GMMonitorViewProps> = ({
                 isSuspense={isSuspense}
                 interactive={interactive}
                 tiltDeg={tilt}
-                onClick={() => handleCardClick(card)}
+                onClick={() => handleAnswerTileClick(card)}
               />
             );
           })}
@@ -132,14 +142,50 @@ export const GMMonitorView: React.FC<GMMonitorViewProps> = ({
         <span className="mat-corner-pin mat-corner-pin--bl" aria-hidden="true" />
         <span className="mat-corner-pin mat-corner-pin--br" aria-hidden="true" />
 
-        {/* TOP EDGE: Wooden Score Coasters Rail (with Live Score Change Pulse!) */}
-        <header className="gm-score-rail" aria-label="プレイヤースコア一覧">
-          <div className="score-coaster" style={{ background: 'var(--brass-bright)', borderColor: 'var(--ink-primary)' }}>
-            <span className="mono" style={{ fontSize: '0.78rem', fontWeight: 800 }}>
+        {/* INTEGRATED TOP BAR: Brand + 5-Step Progress + Menu (Zero overlap at any screen size!) */}
+        <header className="gm-topbar">
+          <div className="gm-topbar-left">
+            <div className="brand-pill">
+              <span className="brand-emblem" aria-hidden="true">⚖</span>
+              <span className="brand-title">SCALE BALANCER</span>
+              <span className="room-chip">{roomState.roomCode}</span>
+            </div>
+            <div className="gm-round-badge">
               ROUND {round.roundNumber} / {round.totalRounds}
-            </span>
+            </div>
           </div>
 
+          <nav className="step-rail" aria-label="ラウンド進行ステップ">
+            {ROUND_STEPS.map((s) => {
+              const state =
+                s.index < phaseGuide.stepIndex
+                  ? 'done'
+                  : s.index === phaseGuide.stepIndex
+                    ? 'active'
+                    : 'upcoming';
+              return (
+                <div key={s.index} className={`step-node step-node--${state}`}>
+                  <span className="step-dot">{state === 'done' ? '✓' : s.index}</span>
+                  <span className="step-label">{s.shortLabel}</span>
+                </div>
+              );
+            })}
+          </nav>
+
+          <button
+            type="button"
+            id="btn-open-menu"
+            className="menu-trigger"
+            onClick={onOpenMenu}
+            aria-label="メニューを開く"
+          >
+            <span>MENU</span>
+            <span aria-hidden="true">☰</span>
+          </button>
+        </header>
+
+        {/* SCORE COASTERS RAIL */}
+        <div className="gm-score-rail" aria-label="プレイヤースコア一覧">
           {sortedPlayers.map((p) => {
             const isC = p.id === round.challengerId;
             const isB = p.id === round.balancerId;
@@ -170,17 +216,9 @@ export const GMMonitorView: React.FC<GMMonitorViewProps> = ({
                   .join(' ')}
               >
                 <span className={`status-dot ${p.connected ? '' : 'status-dot--off'}`} />
-                <span style={{ fontWeight: 800, fontSize: '0.88rem' }}>{p.name}</span>
-                {isC && (
-                  <span className="tag tag--a" style={{ padding: '2px 8px', fontSize: '0.66rem' }}>
-                    挑戦者
-                  </span>
-                )}
-                {isB && (
-                  <span className="tag tag--b" style={{ padding: '2px 8px', fontSize: '0.66rem' }}>
-                    調整師
-                  </span>
-                )}
+                <span className="coaster-name">{p.name}</span>
+                {isC && <span className="tag tag--a coaster-role-tag">🔥 挑戦者</span>}
+                {isB && <span className="tag tag--b coaster-role-tag">⚖ 調整師</span>}
                 <span className="coaster-pts">{p.score}</span>
                 {showPulse && (
                   <span
@@ -192,59 +230,51 @@ export const GMMonitorView: React.FC<GMMonitorViewProps> = ({
               </div>
             );
           })}
-        </header>
+        </div>
 
-        {/* PHASE: ROUND_INTRO */}
+        {/* GM MC NARRATION BANNER (Guides the room step by step!) */}
+        {!isTableArenaPhase && (
+          <div className={`gm-mc-banner gm-mc-banner--${phaseGuide.accent}`} role="status">
+            <span className="gm-mc-icon" aria-hidden="true">🎙</span>
+            <div className="gm-mc-texts">
+              <div className="gm-mc-headline">{phaseGuide.gmHeadline}</div>
+              <div className="gm-mc-sub">{phaseGuide.gmSubtext}</div>
+            </div>
+          </div>
+        )}
+
+        {/* ==================== STEP 1: ROUND_INTRO (ROUND X CEREMONY) ==================== */}
         {roomState.phase === 'ROUND_INTRO' && (
-          <section
-            style={{
-              flex: 1,
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 28,
-              position: 'relative',
-              zIndex: 2,
-            }}
-          >
-            <div className="gm-phase-banner">
-              <span className="hero-eyebrow">ROUND {round.roundNumber} — ROLE DEAL</span>
-              <h1 className="gm-phase-title">今回の担当役職が配られました</h1>
+          <section className="gm-center-body">
+            <div className="gm-round-ceremony">
+              <span className="gm-round-ceremony-kicker">GAME MASTER ANNOUNCEMENT</span>
+              <h1 className="gm-round-ceremony-title">ROUND {round.roundNumber}</h1>
             </div>
 
-            <div style={{ display: 'flex', gap: 28, flexWrap: 'wrap', justifyContent: 'center', alignItems: 'center' }}>
-              <div className="write-card write-card--a" style={{ width: 250, transform: 'rotate(-3deg)' }}>
-                <div className="write-card-inner" style={{ minHeight: 200 }}>
-                  <span className="tcard-corner-idx tcard-corner-idx--tl">A</span>
-                  <span className="tcard-corner-idx tcard-corner-idx--br">A</span>
-                  <span className="write-card-label">挑戦者（連続推理）</span>
-                  <div style={{ fontSize: '1.65rem', fontWeight: 800 }}>{round.challengerName}</div>
-                  <span style={{ fontSize: '0.76rem', opacity: 0.92, textAlign: 'center' }}>
-                    連続正解した枚数が得点
-                  </span>
-                </div>
+            <div className="gm-role-trio">
+              <div className="gm-role-poster gm-role-poster--a">
+                <span className="gm-role-poster-badge">🔥 挑戦者（選択肢A）</span>
+                <div className="gm-role-poster-name">{round.challengerName}</div>
+                <p className="gm-role-poster-desc">
+                  お題の「選択肢A」を決め、最後にみんなの答えを連続で当てよう！
+                </p>
               </div>
 
-              <span style={{ fontFamily: 'var(--font-display)', fontSize: '1.5rem', fontWeight: 700, color: 'var(--ink-secondary)' }}>
-                VS
+              <span className="gm-vs-medallion" aria-hidden="true">VS</span>
+
+              <div className="gm-role-poster gm-role-poster--b">
+                <span className="gm-role-poster-badge">⚖ 調整師（選択肢B）</span>
+                <div className="gm-role-poster-name">{round.balancerName}</div>
+                <p className="gm-role-poster-desc">
+                  対抗の「選択肢B」で、2問合計 <strong>{round.targetHalfCount}:{round.targetHalfCount}（半々）</strong> にすれば +{roomState.config.balancerPoints}点！
+                </p>
+              </div>
+            </div>
+
+            <div className="gm-responders-strip">
+              <span className="tag tag--brass">
+                ✋ 回答者（{responders.length}人 × 2問 ＝ 合計 {round.totalCards}個）
               </span>
-
-              <div className="write-card write-card--b" style={{ width: 250, transform: 'rotate(3deg)' }}>
-                <div className="write-card-inner" style={{ minHeight: 200 }}>
-                  <span className="tcard-corner-idx tcard-corner-idx--tl">B</span>
-                  <span className="tcard-corner-idx tcard-corner-idx--br">B</span>
-                  <span className="write-card-label">調整師（50/50狙い）</span>
-                  <div style={{ fontSize: '1.65rem', fontWeight: 800 }}>{round.balancerName}</div>
-                  <span style={{ fontSize: '0.76rem', opacity: 0.92, textAlign: 'center' }}>
-                    合計 {round.targetHalfCount}:{round.targetHalfCount} 達成で +{roomState.config.balancerPoints}点
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            <div className="responder-progress-grid">
-              <span className="tag tag--brass">回答者（{responders.length}人 × 2テーマ＝{round.totalCards}枚）</span>
               {responders.map((r) => (
                 <span key={r.id} className="responder-chip">
                   {r.name}
@@ -252,100 +282,90 @@ export const GMMonitorView: React.FC<GMMonitorViewProps> = ({
               ))}
             </div>
 
-            {isHost && (
+            {isHost ? (
               <button
                 type="button"
                 id="gm-btn-start-round"
                 className="btn btn-primary btn-lg"
-                style={{ minWidth: 260 }}
+                style={{ minWidth: 280 }}
                 onClick={onProceedFromIntro}
               >
-                テーマ1のカードを配る
+                お題1をはじめる ▶
               </button>
+            ) : (
+              <p className="field-hint" style={{ fontWeight: 700 }}>
+                挑戦者（{round.challengerName}）が「お題1をはじめる」を押すと進行します
+              </p>
             )}
           </section>
         )}
 
-        {/* PHASE: THEME 1 & 2 CREATION / ANSWERING */}
-        {(roomState.phase === 'THEME1_CHALLENGER' ||
-          roomState.phase === 'THEME1_BALANCER' ||
-          roomState.phase === 'THEME1_ANSWER' ||
-          roomState.phase === 'THEME2_CHALLENGER' ||
-          roomState.phase === 'THEME2_BALANCER' ||
-          roomState.phase === 'THEME2_ANSWER') && (
-          <section
-            style={{
-              flex: 1,
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              justifyContent: 'center',
-              gap: 24,
-              position: 'relative',
-              zIndex: 2,
-            }}
-          >
+        {/* ==================== STEP 2 & 3: THEME 1 & 2 CREATION / ANSWERING ==================== */}
+        {(isChallengerTyping || isBalancerTyping || isAnswering) && (
+          <section className="gm-center-body">
             {activeThemeSlot === 2 && (
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap', justifyContent: 'center' }}>
-                <span className="tag">テーマ1（伏せ済み）：{round.theme1.themeText}</span>
+              <div className="prev-theme-pill">
+                <span className="tag">お題1（回答完了・ひみつ）</span>
+                <span>{round.theme1.themeText}</span>
                 <span className="tag tag--a">A: {round.theme1.choiceA}</span>
                 <span className="tag tag--b">B: {round.theme1.choiceB}</span>
               </div>
             )}
 
-            <div className="physical-theme-card" style={{ width: 'min(540px, 100%)' }}>
-              <span className="theme-card-kicker">THEME {activeThemeSlot} / 2</span>
-              <h1 className="theme-card-heading" style={{ fontSize: 'clamp(1.45rem, 3vw, 2.05rem)' }}>
-                {activeTheme.themeText || 'テーマを選定中...'}
+            <div className="physical-theme-card gm-theme-board">
+              <span className="theme-card-kicker">お題 {activeThemeSlot} / 2</span>
+              <h1 className="theme-card-heading gm-theme-heading">
+                {activeTheme.themeText || 'お題を選定中…'}
               </h1>
             </div>
 
-            <div style={{ display: 'flex', gap: 28, flexWrap: 'wrap', justifyContent: 'center', alignItems: 'center' }}>
+            <div className="gm-choices-duel">
               <div
-                className="write-card write-card--a"
-                style={{
-                  width: 245,
-                  transform: 'rotate(-2.5deg)',
-                  opacity: activeTheme.choiceA ? 1 : 0.72,
-                }}
+                className={[
+                  'gm-choice-board',
+                  'gm-choice-board--a',
+                  isChallengerTyping ? 'gm-choice-board--active' : '',
+                ]
+                  .filter(Boolean)
+                  .join(' ')}
               >
-                <div className="write-card-inner" style={{ minHeight: 196 }}>
-                  <span className="tcard-corner-idx tcard-corner-idx--tl">A</span>
-                  <span className="tcard-corner-idx tcard-corner-idx--br">A</span>
-                  <span className="write-card-label">挑戦者：{round.challengerName}</span>
-                  <div style={{ fontSize: '1.65rem', fontWeight: 800, textAlign: 'center', wordBreak: 'break-word' }}>
-                    {activeTheme.choiceA ?? '記入中…'}
-                  </div>
+                <div className="gm-choice-board-head">
+                  <span className="gm-choice-letter">A</span>
+                  <span>挑戦者：{round.challengerName}</span>
+                  {isChallengerTyping && <span className="gm-typing-pill">入力中…</span>}
+                </div>
+                <div className="gm-choice-board-value">
+                  {activeTheme.choiceA ?? '選択肢Aを考え中…'}
                 </div>
               </div>
 
-              <span style={{ fontFamily: 'var(--font-display)', fontSize: '1.45rem', fontWeight: 700, color: 'var(--ink-secondary)' }}>
-                VS
-              </span>
+              <span className="gm-vs-medallion" aria-hidden="true">VS</span>
 
               <div
-                className="write-card write-card--b"
-                style={{
-                  width: 245,
-                  transform: 'rotate(2.5deg)',
-                  opacity: activeTheme.choiceB ? 1 : 0.72,
-                }}
+                className={[
+                  'gm-choice-board',
+                  'gm-choice-board--b',
+                  isBalancerTyping ? 'gm-choice-board--active' : '',
+                  !activeTheme.choiceA && !activeTheme.choiceB ? 'gm-choice-board--dim' : '',
+                ]
+                  .filter(Boolean)
+                  .join(' ')}
               >
-                <div className="write-card-inner" style={{ minHeight: 196 }}>
-                  <span className="tcard-corner-idx tcard-corner-idx--tl">B</span>
-                  <span className="tcard-corner-idx tcard-corner-idx--br">B</span>
-                  <span className="write-card-label">調整師：{round.balancerName}</span>
-                  <div style={{ fontSize: '1.65rem', fontWeight: 800, textAlign: 'center', wordBreak: 'break-word' }}>
-                    {activeTheme.choiceB ?? (activeTheme.choiceA ? '対抗案を記入中…' : '待機中')}
-                  </div>
+                <div className="gm-choice-board-head">
+                  <span className="gm-choice-letter">B</span>
+                  <span>調整師：{round.balancerName}</span>
+                  {isBalancerTyping && <span className="gm-typing-pill">入力中…</span>}
+                </div>
+                <div className="gm-choice-board-value">
+                  {activeTheme.choiceB ?? (activeTheme.choiceA ? '対抗案を考え中…' : '選択肢Aの決定待ち')}
                 </div>
               </div>
             </div>
 
-            {(roomState.phase === 'THEME1_ANSWER' || roomState.phase === 'THEME2_ANSWER') && (
-              <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12 }}>
+            {isAnswering && (
+              <div className="gm-answer-progress-box">
                 <span className="hero-eyebrow">
-                  回答カード提出状況（{activeTheme.answeredPlayerIds.length} / {round.responderIds.length}）
+                  みんなの回答状況（{activeTheme.answeredPlayerIds.length} / {round.responderIds.length}人）
                 </span>
                 <div className="responder-progress-grid">
                   {responders.map((r) => {
@@ -354,11 +374,11 @@ export const GMMonitorView: React.FC<GMMonitorViewProps> = ({
                       <div
                         key={r.id}
                         className={`responder-chip ${done ? 'responder-chip--done' : ''}`}
-                        style={{ padding: '10px 18px', fontSize: '0.92rem' }}
+                        style={{ padding: '9px 16px', fontSize: '0.9rem' }}
                       >
-                        <span>{done ? '🃏' : '⏳'}</span>
+                        <span>{done ? '✅' : '⏳'}</span>
                         <span>{r.name}</span>
-                        <span>{done ? '伏せ完了' : '手札を選択中…'}</span>
+                        <span>{done ? '回答済み' : '考え中…'}</span>
                       </div>
                     );
                   })}
@@ -368,15 +388,14 @@ export const GMMonitorView: React.FC<GMMonitorViewProps> = ({
           </section>
         )}
 
-        {/* PHASE: REVEAL, CHALLENGER_VERDICT (Act 1), & ROUND_RESULT (Act 2) */}
+        {/* ==================== STEP 4 & 5: REVEAL, ACT 1 VERDICT, & ACT 2 VERDICT ==================== */}
         {isTableArenaPhase && (
           <div className="gm-table-arena">
-            {/* LEFT TABLE WING: Theme 1 Cards */}
-            {renderCardZone(1, theme1Cards)}
+            {/* LEFT WING: Theme 1 Answers */}
+            {renderAnswerZone(1, theme1Answers)}
 
-            {/* CENTER TABLE STAGE */}
+            {/* CENTER STAGE: Streak Hero + 3D Scale + Action/Verdict */}
             <section className="gm-center-stage" aria-label="中央の天秤と進行ステージ">
-              {/* During REVEAL: Giant Hero Streak Counter sits proudly above the 3D Scale */}
               {roomState.phase === 'REVEAL' && (
                 <div className="gm-phase-banner">
                   <div
@@ -389,7 +408,7 @@ export const GMMonitorView: React.FC<GMMonitorViewProps> = ({
                   >
                     <div className="gm-streak-hero-meta">
                       <span className="gm-streak-hero-kicker">
-                        挑戦者：{round.challengerName}
+                        🔥 挑戦者：{round.challengerName}
                       </span>
                       <span className="gm-streak-hero-label">
                         {round.streakCount >= 3 ? '🔥 連続正解' : '連続正解'}
@@ -418,15 +437,15 @@ export const GMMonitorView: React.FC<GMMonitorViewProps> = ({
               {/* REVEAL: Drumroll Suspense */}
               {roomState.phase === 'REVEAL' && pending && (
                 <div className="table-action-plaque" role="status" aria-live="polite">
-                  <span className="tag tag--brass">🥁 カードをめくっています…！</span>
-                  <div style={{ fontSize: '1.12rem', fontWeight: 800 }}>
-                    {pending.playerName} さんのテーマ{pending.slot}
+                  <span className="tag tag--brass">🥁 答えをオープンしています…！</span>
+                  <div style={{ fontSize: '1.06rem', fontWeight: 800 }}>
+                    {pending.playerName} さん（お題{pending.slot}）
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <span style={{ fontSize: '0.84rem', fontWeight: 700 }}>挑戦者の宣言：</span>
+                    <span style={{ fontSize: '0.82rem', fontWeight: 700 }}>挑戦者の予想：</span>
                     <span
                       className={`tag ${pending.predictedChoice === 'A' ? 'tag--a' : 'tag--b'}`}
-                      style={{ fontSize: '0.94rem', padding: '5px 14px' }}
+                      style={{ fontSize: '0.92rem', padding: '5px 14px' }}
                     >
                       {pending.predictedChoice}「{getChoiceText(pending.slot, pending.predictedChoice)}」
                     </span>
@@ -434,11 +453,11 @@ export const GMMonitorView: React.FC<GMMonitorViewProps> = ({
                 </div>
               )}
 
-              {/* REVEAL: Active Card Declaration */}
+              {/* REVEAL: Active Answer Declaration */}
               {roomState.phase === 'REVEAL' && !pending && selectedCard && selectedTheme && (
                 <div className="table-action-plaque">
-                  <div style={{ fontSize: '0.98rem', fontWeight: 800 }}>
-                    {selectedCard.playerName} さん ／ テーマ{selectedCard.slot}「{selectedTheme.themeText}」
+                  <div style={{ fontSize: '0.94rem', fontWeight: 800 }}>
+                    {selectedCard.playerName} さん ／ お題{selectedCard.slot}「{selectedTheme.themeText}」
                   </div>
                   {isHost ? (
                     <div style={{ display: 'flex', gap: 10, width: '100%', flexWrap: 'wrap', justifyContent: 'center' }}>
@@ -446,30 +465,37 @@ export const GMMonitorView: React.FC<GMMonitorViewProps> = ({
                         type="button"
                         id="btn-declare-a"
                         className="btn btn-choice-a"
-                        style={{ flex: 1, minWidth: 150 }}
+                        style={{ flex: 1, minWidth: 140 }}
                         onClick={() => onDeclareAndFlip(selectedCard.cardId, 'A')}
                       >
-                        A「{selectedTheme.choiceA}」宣言！
+                        A「{selectedTheme.choiceA}」と予想！
                       </button>
                       <button
                         type="button"
                         id="btn-declare-b"
                         className="btn btn-choice-b"
-                        style={{ flex: 1, minWidth: 150 }}
+                        style={{ flex: 1, minWidth: 140 }}
                         onClick={() => onDeclareAndFlip(selectedCard.cardId, 'B')}
                       >
-                        B「{selectedTheme.choiceB}」宣言！
+                        B「{selectedTheme.choiceB}」と予想！
                       </button>
                     </div>
                   ) : (
                     <p className="field-hint">
-                      挑戦者（{round.challengerName}）が宣言しようとしています…
+                      挑戦者（{round.challengerName}）が予想を宣言しようとしています…
                     </p>
                   )}
                 </div>
               )}
 
-              {/* ACT 1: CHALLENGER VERDICT (PERFECT!! or MISS! + Challenger Score Roll!) */}
+              {/* REVEAL: Gentle GM Prompt when no answer is selected yet */}
+              {roomState.phase === 'REVEAL' && !pending && !selectedCard && (
+                <div className="gm-reveal-hint-pill">
+                  🎙 挑戦者「{round.challengerName}」は、左右の伏せられた答えから1つ選んで予想しよう！
+                </div>
+              )}
+
+              {/* ACT 1: CHALLENGER VERDICT */}
               {roomState.phase === 'CHALLENGER_VERDICT' && (
                 <ChallengerVerdictShowcase
                   round={round}
@@ -478,7 +504,7 @@ export const GMMonitorView: React.FC<GMMonitorViewProps> = ({
                 />
               )}
 
-              {/* ACT 2: BALANCER 50:50 VERDICT (SUCCESS!! or FAIL! + Balancer Score Roll!) */}
+              {/* ACT 2: BALANCER 50:50 VERDICT */}
               {roomState.phase === 'ROUND_RESULT' && (
                 <BalancerVerdictShowcase
                   round={round}
@@ -489,8 +515,8 @@ export const GMMonitorView: React.FC<GMMonitorViewProps> = ({
               )}
             </section>
 
-            {/* RIGHT TABLE WING: Theme 2 Cards */}
-            {renderCardZone(2, theme2Cards)}
+            {/* RIGHT WING: Theme 2 Answers */}
+            {renderAnswerZone(2, theme2Answers)}
           </div>
         )}
       </div>

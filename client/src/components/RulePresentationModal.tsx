@@ -29,41 +29,41 @@ export const RulePresentationModal: React.FC<RulePresentationModalProps> = ({
             <div className="role-badge-box role-badge-box--challenger">
               <span className="role-badge-caption">挑戦者（コーラルレッド A）</span>
               <span className="role-badge-name">選択肢 A を決定</span>
-              <span className="field-hint">みんなの好みを読み切り、<strong>連続正解した枚数</strong>がそのまま得点！</span>
+              <span className="field-hint">みんなの好みを読み切り、<strong>連続正解した数</strong>がそのまま得点！</span>
             </div>
             <div className="role-badge-box role-badge-box--balancer">
               <span className="role-badge-caption">調整師（ターコイズ B）</span>
               <span className="role-badge-name">対抗の選択肢 B を決定</span>
               <span className="field-hint">
-                2テーマ合計で A と B が<strong>ちょうど半々（50/50）</strong>になれば <strong>+{config.balancerPoints}点</strong>！
+                2つのお題の合計で A と B が<strong>ちょうど半々（50/50）</strong>になれば <strong>+{config.balancerPoints}点</strong>！
               </span>
             </div>
           </div>
           <p className="field-hint">
-            ※ <strong>回答者</strong>は各テーマで「自分に正直な方」を秘密裏に選びます（回答中は0点）。答え終わったらスマホを置いて会話とリアクションを楽しもう！
+            ※ <strong>回答者</strong>は各お題で「自分に正直な方」を秘密で選びます（回答中は0点）。答え終わったらスマホを置いて会話とリアクションを楽しもう！
           </p>
         </div>
       ),
     },
     {
       eyebrow: 'SLIDE 02 / 04 — STEP 1 & 2',
-      title: '2つのテーマを連続出題（結果はまだ非公開！）',
+      title: '2つのお題に連続回答（答えはまだ秘密！）',
       body: (
         <div className="form-stack">
           <p className="field-hint" style={{ fontSize: '0.9rem', color: 'var(--ink-primary)' }}>
-            同じ「挑戦者」と「調整師」のペアで、<strong>テーマ1 → テーマ2</strong> の二択を続けて作成します。
+            同じ「挑戦者」と「調整師」のペアで、<strong>お題1 → お題2</strong> の二択を続けて作ります。
           </p>
           <div className="history-card">
             <span className="tag tag--brass" style={{ alignSelf: 'flex-start' }}>例：5人プレイ（回答者3人）</span>
             <p className="field-hint">
-              <strong>テーマ1「好きな色」</strong>：挑戦者が <span className="tag tag--a">A：黒</span>、調整師が <span className="tag tag--b">B：青</span> を提示 → 回答者3人が秘密で選択。
+              <strong>お題1「好きな色」</strong>：挑戦者が <span className="tag tag--a">A：黒</span>、調整師が <span className="tag tag--b">B：青</span> を決定 → 回答者3人が秘密で選択。
             </p>
             <p className="field-hint">
-              <strong>テーマ2「休みができたら？」</strong>：テーマ1の答えを<strong>まだ見ずに</strong>、挑戦者が <span className="tag tag--a">A：旅行</span>、調整師が <span className="tag tag--b">B：爆睡</span> を提示 → 回答者3人が秘密で選択。
+              <strong>お題2「休みができたら？」</strong>：お題1の答えを<strong>まだ見ずに</strong>、挑戦者が <span className="tag tag--a">A：旅行</span>、調整師が <span className="tag tag--b">B：爆睡</span> を決定 → 回答者3人が秘密で選択。
             </p>
           </div>
           <p className="field-hint">
-            回答者 N人 × 2テーマ ＝ 合計 <strong>2N枚（必ず偶数）</strong> の伏せカードが場に並びます。全員が答え終わるまでは押し直しもOK！
+            回答者 N人 × 2お題 ＝ 合計 <strong>2N個（必ず偶数）</strong> の答えが集まります。全員が答え終わるまでは選び直しもOK！
           </p>
         </div>
       ),
@@ -74,17 +74,17 @@ export const RulePresentationModal: React.FC<RulePresentationModalProps> = ({
       body: (
         <div className="form-stack">
           <p className="field-hint" style={{ fontSize: '0.9rem', color: 'var(--ink-primary)' }}>
-            オープンフェーズでは、「誰の・どちらのテーマか」が見える状態で全カードが並びます。
+            推理タイムでは、「誰の・どちらのお題か」が見える状態でみんなの答えが並びます。
           </p>
           <div className="history-card">
             <p className="field-hint">
-              1. <strong>挑戦者</strong>が好きなカードを1枚選び、<strong>「A」か「B」を宣言してめくります</strong>（約1秒のドラムロール演出のあとに反転！）。
+              1. <strong>挑戦者</strong>が好きな人の答えを1つ選び、<strong>「A」か「B」を宣言してオープンします</strong>（約1秒のドラムロールのあとに公開！）。
             </p>
             <p className="field-hint">
-              2. 正解するたびに連続記録が加算！ <strong>不正解が出た時点で連続記録ストップ</strong>（バーストなし・それまでの連続数が挑戦者の得点）。
+              2. 正解するたびに連続記録が加算！ <strong>外れた時点で連続記録ストップ</strong>（バーストなし・それまでの連続数が挑戦者の得点）。
             </p>
             <p className="field-hint">
-              3. 残りのカードをオープンし、2テーマ合計で <strong>A と B がちょうど同数（N対N）</strong> なら天秤が水平になり、<strong>調整師が +{config.balancerPoints}点 獲得！</strong>
+              3. 残りの答えをすべて開き、2お題合計で <strong>A と B がちょうど同数（N対N）</strong> なら天秤が水平になり、<strong>調整師が +{config.balancerPoints}点 獲得！</strong>
             </p>
           </div>
         </div>
@@ -98,11 +98,11 @@ export const RulePresentationModal: React.FC<RulePresentationModalProps> = ({
           <div className="history-card" style={{ background: 'var(--danger-soft)', borderColor: 'var(--danger)' }}>
             <span className="tag tag--danger" style={{ alignSelf: 'flex-start' }}>⚡ 振り切れペナルティ（-1点）</span>
             <p className="field-hint" style={{ color: 'var(--ink-primary)' }}>
-              2テーマ合計で<strong>全員が片方に偏りきった</strong>場合、引き寄せすぎた側の責任で累計スコアから <strong>-1点</strong>（最低0点）！
+              2お題合計で<strong>全員が片方に偏りきった</strong>場合、引き寄せすぎた側の責任で累計スコアから <strong>-1点</strong>（最低0点）！
             </p>
             <p className="field-hint" style={{ color: 'var(--ink-primary)' }}>
-              ・<strong>全員が A（Bが0枚）</strong> → <strong style={{ color: 'var(--choice-a)' }}>挑戦者が -1点</strong><br />
-              ・<strong>全員が B（Aが0枚）</strong> → <strong style={{ color: 'var(--choice-b)' }}>調整師が -1点</strong>
+              ・<strong>全員が A（Bが0個）</strong> → <strong style={{ color: 'var(--choice-a)' }}>挑戦者が -1点</strong><br />
+              ・<strong>全員が B（Aが0個）</strong> → <strong style={{ color: 'var(--choice-b)' }}>調整師が -1点</strong>
             </p>
           </div>
           <p className="field-hint" style={{ fontSize: '0.9rem', color: 'var(--ink-primary)' }}>

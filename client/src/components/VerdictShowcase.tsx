@@ -192,18 +192,18 @@ export const ChallengerVerdictShowcase: React.FC<ChallengerVerdictShowcaseProps>
               onClick={onProceedToBalancer}
             >
               {unrevealedCount > 0
-                ? `残り${unrevealedCount}枚を開けて、調整師の審判へ！`
+                ? `残り${unrevealedCount}人の答えを開いて、調整師の審判へ！`
                 : '⚖ 調整師の50:50審判を見る！'}
             </button>
             {unrevealedCount > 0 && (
               <span style={{ fontSize: '0.74rem', color: 'var(--ink-secondary)', fontWeight: 700 }}>
-                ※ 場の伏せカードを1枚ずつタップしてめくることもできます
+                ※ 伏せられた答えを1つずつタップして開くこともできます
               </span>
             )}
           </div>
         ) : (
           <p className="field-hint" style={{ fontWeight: 700 }}>
-            次は調整師（{round.balancerName}）の50:50審判へ進みます…
+            ☕ 操作不要：次は調整師（{round.balancerName}）の50:50審判へ進みます…
           </p>
         )}
       </div>
@@ -308,9 +308,9 @@ export const BalancerVerdictShowcase: React.FC<BalancerVerdictShowcaseProps> = (
         </h2>
 
         <p className="verdict-subcopy">
-          <strong style={{ color: 'var(--choice-a)' }}>A：{verdict.countA}枚</strong>
+          <strong style={{ color: 'var(--choice-a)' }}>A：{verdict.countA}個</strong>
           {'  vs  '}
-          <strong style={{ color: 'var(--choice-b)' }}>B：{verdict.countB}枚</strong>
+          <strong style={{ color: 'var(--choice-b)' }}>B：{verdict.countB}個</strong>
           {isSuccess
             ? ' — 完璧な均衡！天秤がピタリと水平に！'
             : isBalancerPenalty
