@@ -1,11 +1,13 @@
 import React, { useState } from 'react';
 import { DEFAULT_ROOM_CONFIG, RoomConfig } from '../../../shared/types';
+import { normalizeRoomCode } from '../../../server/gameManager';
 import { RuleSettings } from './RuleSettings';
 
 interface HomeViewProps {
   initialTab: 'join' | 'create' | 'monitor';
   initialRoomCode: string;
   connected: boolean;
+  statusMessage?: string | null;
   onCreateRoom: (hostName: string, hostRole: 'player' | 'monitor', config: RoomConfig) => Promise<boolean>;
   onJoinRoom: (roomCode: string, playerName: string) => Promise<boolean>;
   onJoinMonitor: (roomCode: string) => Promise<boolean>;
@@ -16,24 +18,27 @@ export const HomeView: React.FC<HomeViewProps> = ({
   initialTab,
   initialRoomCode,
   connected,
+  statusMessage,
   onCreateRoom,
   onJoinRoom,
   onJoinMonitor,
   onOpenBriefing,
 }) => {
   const [tab, setTab] = useState<'join' | 'create' | 'monitor'>(initialTab);
-  const [roomCode, setRoomCode] = useState(initialRoomCode);
+  const [roomCode, setRoomCode] = useState(normalizeRoomCode(initialRoomCode));
   const [playerName, setPlayerName] = useState('');
   const [hostName, setHostName] = useState('');
   const [hostRole, setHostRole] = useState<'player' | 'monitor'>('monitor');
   const [config, setConfig] = useState<RoomConfig>({ ...DEFAULT_ROOM_CONFIG });
   const [submitting, setSubmitting] = useState(false);
 
+  const normalizedCode = normalizeRoomCode(roomCode);
+
   const handleJoin = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!roomCode.trim() || !playerName.trim()) return;
+    if (normalizedCode.length < 4 || !playerName.trim()) return;
     setSubmitting(true);
-    await onJoinRoom(roomCode.trim().toUpperCase(), playerName.trim());
+    await onJoinRoom(normalizedCode, playerName.trim());
     setSubmitting(false);
   };
 
@@ -51,9 +56,9 @@ export const HomeView: React.FC<HomeViewProps> = ({
 
   const handleMonitor = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!roomCode.trim()) return;
+    if (normalizedCode.length < 4) return;
     setSubmitting(true);
-    await onJoinMonitor(roomCode.trim().toUpperCase());
+    await onJoinMonitor(normalizedCode);
     setSubmitting(false);
   };
 
@@ -123,11 +128,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
               id="input-join-code"
               className="text-input text-input--code"
               type="text"
-              maxLength={4}
+              maxLength={8}
               placeholder="ABCD"
               value={roomCode}
-              onChange={(e) => setRoomCode(e.target.value.toUpperCase())}
+              onChange={(e) => setRoomCode(normalizeRoomCode(e.target.value))}
               autoComplete="off"
+              autoCapitalize="characters"
+              autoCorrect="off"
+              spellCheck={false}
               required
             />
           </label>
@@ -150,10 +158,16 @@ export const HomeView: React.FC<HomeViewProps> = ({
             type="submit"
             id="btn-join-submit"
             className="btn btn-primary btn-full btn-lg"
-            disabled={!connected || submitting || roomCode.trim().length < 4 || !playerName.trim()}
+            disabled={!connected || submitting || normalizedCode.length < 4 || !playerName.trim()}
           >
             {submitting ? '接続中...' : 'ルームに参加する'}
           </button>
+
+          {submitting && statusMessage && (
+            <p className="field-hint" role="status" aria-live="polite" style={{ textAlign: 'center', fontWeight: 700 }}>
+              {statusMessage}
+            </p>
+          )}
         </form>
       )}
 
@@ -215,6 +229,12 @@ export const HomeView: React.FC<HomeViewProps> = ({
           >
             {submitting ? 'ルーム作成中...' : 'ルームを作成する'}
           </button>
+
+          {submitting && statusMessage && (
+            <p className="field-hint" role="status" aria-live="polite" style={{ textAlign: 'center', fontWeight: 700 }}>
+              {statusMessage}
+            </p>
+          )}
         </form>
       )}
 
@@ -233,11 +253,14 @@ export const HomeView: React.FC<HomeViewProps> = ({
               id="input-monitor-code"
               className="text-input text-input--code"
               type="text"
-              maxLength={4}
+              maxLength={8}
               placeholder="ABCD"
               value={roomCode}
-              onChange={(e) => setRoomCode(e.target.value.toUpperCase())}
+              onChange={(e) => setRoomCode(normalizeRoomCode(e.target.value))}
               autoComplete="off"
+              autoCapitalize="characters"
+              autoCorrect="off"
+              spellCheck={false}
               required
             />
           </label>
@@ -246,10 +269,16 @@ export const HomeView: React.FC<HomeViewProps> = ({
             type="submit"
             id="btn-monitor-submit"
             className="btn btn-primary btn-full btn-lg"
-            disabled={!connected || submitting || roomCode.trim().length < 4}
+            disabled={!connected || submitting || normalizedCode.length < 4}
           >
             {submitting ? '接続中...' : 'GM俯瞰画面を表示する'}
           </button>
+
+          {submitting && statusMessage && (
+            <p className="field-hint" role="status" aria-live="polite" style={{ textAlign: 'center', fontWeight: 700 }}>
+              {statusMessage}
+            </p>
+          )}
         </form>
       )}
     </main>

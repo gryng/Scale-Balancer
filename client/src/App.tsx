@@ -8,6 +8,7 @@ import { RulePresentationModal } from './components/RulePresentationModal';
 import { usePeerGame } from './hooks/usePeerGame';
 import { useSound } from './hooks/useSound';
 import { buildDevPreview, PreviewScene } from './devPreview';
+import { normalizeRoomCode } from '../../server/gameManager';
 
 function parseUrlParams(): {
   tab: 'join' | 'create' | 'monitor';
@@ -36,11 +37,11 @@ function parseUrlParams(): {
 
   const joinCode = params.get('join');
   if (joinCode) {
-    return { tab: 'join', code: joinCode.toUpperCase().slice(0, 4), autoBoard: false, preview };
+    return { tab: 'join', code: normalizeRoomCode(joinCode), autoBoard: false, preview };
   }
   const boardCode = params.get('board');
   if (boardCode) {
-    return { tab: 'monitor', code: boardCode.toUpperCase().slice(0, 4), autoBoard: true, preview };
+    return { tab: 'monitor', code: normalizeRoomCode(boardCode), autoBoard: true, preview };
   }
   return { tab: 'join', code: '', autoBoard: false, preview };
 }
@@ -271,7 +272,7 @@ export const App: React.FC = () => {
             }}
             role="status"
           >
-            <span>ホストへ再接続しています...</span>
+            <span>{game.statusMessage || 'ホストへ再接続しています...'}</span>
             <button
               type="button"
               className="btn btn-sm btn-secondary"
@@ -314,6 +315,7 @@ export const App: React.FC = () => {
           initialTab={initialParams.tab}
           initialRoomCode={initialParams.code}
           connected={game.connected}
+          statusMessage={game.statusMessage}
           onCreateRoom={game.createRoom}
           onJoinRoom={game.joinRoom}
           onJoinMonitor={game.joinMonitor}

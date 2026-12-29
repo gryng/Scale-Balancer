@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { GameManager } from './gameManager';
+import { GameManager, normalizeRoomCode } from './gameManager';
 import { SoundCue } from '../shared/types';
 
 function createTestHarness(revealSuspenseMs = 0) {
@@ -183,6 +183,35 @@ test('Suspense pendingReveal blocks duplicate flips and resolves cleanly', () =>
   assert.equal(st.round!.pendingReveal, null);
   assert.equal(st.round!.cards.find((c) => c.cardId === cardId)!.revealed, true);
   assert.equal(st.round!.streakCount, 1);
+
+  gm.destroy();
+});
+
+test('normalizeRoomCode handles full-width Japanese IME input and joinRoom is idempotent on retries', () => {
+  assert.equal(normalizeRoomCode(' ａｂ３４ '), 'AB34');
+  assert.equal(normalizeRoomCode('ＡＢ-３４!'), 'AB34');
+
+  const { gm } = createTestHarness(0);
+  gm.createRoom('host', 'GM', 'monitor', { cycles: 1, balancerPoints: 3 }, 'AB34');
+
+  // First join with full-width code + client-generated token
+  const first = gm.joinRoom('peer-1', 'ａｂ３４', 'iPad', 'tok_client_abc');
+  assert.ok(first.ok);
+  assert.equal(first.token, 'tok_client_abc');
+
+  // Retry #1 on the same DataConnection (e.g., join_ack retry interval)
+  const retrySameSocket = gm.joinRoom('peer-1', 'AB34', 'iPad', 'tok_client_abc');
+  assert.ok(retrySameSocket.ok);
+  assert.equal(retrySameSocket.playerId, first.playerId);
+
+  // Retry #2 on a fresh Peer after an ICE stall (new socketId, same client token)
+  const retryNewPeer = gm.joinRoom('peer-2', 'AB34', 'iPad', 'tok_client_abc');
+  assert.ok(retryNewPeer.ok);
+  assert.equal(retryNewPeer.playerId, first.playerId);
+
+  const st = gm.getPublicState('AB34')!;
+  assert.equal(st.players.length, 1);
+  assert.equal(st.players[0].connected, true);
 
   gm.destroy();
 });

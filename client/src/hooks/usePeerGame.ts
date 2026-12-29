@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import Peer, { DataConnection } from 'peerjs';
-import { GameManager, generateRoomCode } from '../../../server/gameManager';
+import { GameManager, generateRoomCode, normalizeRoomCode } from '../../../server/gameManager';
 import {
   ChoiceKey,
   PersonalState,
@@ -54,16 +54,42 @@ const PEER_PREFIX = 'sb-v1-';
 const HOST_LOCAL_ID = 'HOST_LOCAL';
 const STORAGE_KEY = 'scale_balancer_guest_session_v1';
 const SESSION_TTL_MS = 6 * 60 * 60 * 1000;
+const MAX_INITIAL_ATTEMPTS = 3;
 
 const ICE_SERVERS: RTCIceServer[] = [
   { urls: 'stun:stun.l.google.com:19302' },
   { urls: 'stun:stun1.l.google.com:19302' },
+  { urls: 'stun:stun2.l.google.com:19302' },
   { urls: 'stun:stun.cloudflare.com:3478' },
 ];
 
+const PEER_OPTIONS = {
+  debug: 1,
+  config: {
+    iceServers: ICE_SERVERS,
+    iceCandidatePoolSize: 4,
+  },
+};
+
+function createClientToken(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return `tok_${crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
+  }
+  return `tok_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36)}`;
+}
+
+function getDataChannel(conn: DataConnection | undefined | null): RTCDataChannel | undefined {
+  return (conn as unknown as { dataChannel?: RTCDataChannel } | null | undefined)?.dataChannel;
+}
+
+function getPeerConnection(conn: DataConnection | undefined | null): RTCPeerConnection | undefined {
+  return (conn as unknown as { peerConnection?: RTCPeerConnection } | null | undefined)?.peerConnection;
+}
+
 function safeSend(conn: DataConnection | undefined | null, payload: unknown): boolean {
-  if (!conn || !conn.open) return false;
-  const dc = (conn as unknown as { dataChannel?: RTCDataChannel }).dataChannel;
+  if (!conn) return false;
+  const dc = getDataChannel(conn);
+  if (!conn.open && dc?.readyState !== 'open') return false;
   if (dc && dc.readyState !== 'open') return false;
   try {
     conn.send(payload);
@@ -71,6 +97,20 @@ function safeSend(conn: DataConnection | undefined | null, payload: unknown): bo
   } catch {
     return false;
   }
+}
+
+/**
+ * Safari/WebKit DataChannel safety: if `data` fires right as the channel transitions to open,
+ * wait for `open` once instead of silently dropping `join_ack`.
+ */
+function sendReliable(conn: DataConnection | undefined | null, payload: unknown): void {
+  if (!conn) return;
+  if (safeSend(conn, payload)) return;
+  const dc = getDataChannel(conn);
+  if (dc && (dc.readyState === 'closing' || dc.readyState === 'closed')) return;
+  conn.once('open', () => {
+    safeSend(conn, payload);
+  });
 }
 
 function saveGuestSession(session: SessionInfo | null): void {
@@ -96,7 +136,7 @@ function loadGuestSession(): SessionInfo | null {
       return null;
     }
     return {
-      roomCode: parsed.roomCode,
+      roomCode: normalizeRoomCode(parsed.roomCode),
       role: parsed.role,
       playerId: parsed.playerId,
       playerName: parsed.playerName,
@@ -115,16 +155,21 @@ export function usePeerGame(onSoundCue: (cue: SoundCue) => void) {
   const playerPeerMapRef = useRef<Map<string, string>>(new Map());
   const clientConnRef = useRef<DataConnection | null>(null);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const handshakeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const retryDelayTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const joinRetryIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const probeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const pingIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const lastPongAtRef = useRef<number>(Date.now());
   const manualLeaveRef = useRef<boolean>(false);
   const reconnectAttemptRef = useRef<number>(0);
+  const connectRunIdRef = useRef<number>(0);
 
   const [session, setSession] = useState<SessionInfo | null>(null);
   const [roomState, setRoomState] = useState<PublicRoomState | null>(null);
   const [personal, setPersonal] = useState<PersonalState | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [reconnecting, setReconnecting] = useState(false);
 
   const onSoundCueRef = useRef(onSoundCue);
@@ -133,7 +178,23 @@ export function usePeerGame(onSoundCue: (cue: SoundCue) => void) {
   const sessionRef = useRef(session);
   sessionRef.current = session;
 
+  const clearAttemptTimers = useCallback(() => {
+    if (handshakeTimerRef.current) {
+      clearTimeout(handshakeTimerRef.current);
+      handshakeTimerRef.current = null;
+    }
+    if (retryDelayTimerRef.current) {
+      clearTimeout(retryDelayTimerRef.current);
+      retryDelayTimerRef.current = null;
+    }
+    if (joinRetryIntervalRef.current) {
+      clearInterval(joinRetryIntervalRef.current);
+      joinRetryIntervalRef.current = null;
+    }
+  }, []);
+
   const clearTimers = useCallback(() => {
+    clearAttemptTimers();
     if (reconnectTimerRef.current) {
       clearTimeout(reconnectTimerRef.current);
       reconnectTimerRef.current = null;
@@ -146,9 +207,10 @@ export function usePeerGame(onSoundCue: (cue: SoundCue) => void) {
       clearInterval(pingIntervalRef.current);
       pingIntervalRef.current = null;
     }
-  }, []);
+  }, [clearAttemptTimers]);
 
   const cleanupPeer = useCallback(() => {
+    connectRunIdRef.current += 1;
     clearTimers();
     if (gmRef.current) {
       gmRef.current.destroy();
@@ -194,11 +256,13 @@ export function usePeerGame(onSoundCue: (cue: SoundCue) => void) {
       const code = generateRoomCode();
       try {
         const peer = await new Promise<Peer>((resolve, reject) => {
-          const p = new Peer(`${PEER_PREFIX}${code}`, {
-            config: { iceServers: ICE_SERVERS },
-          });
+          const p = new Peer(`${PEER_PREFIX}${code}`, PEER_OPTIONS);
           const timeout = setTimeout(() => {
-            p.destroy();
+            try {
+              p.destroy();
+            } catch {
+              // ignore
+            }
             reject(new Error('timeout'));
           }, 12000);
 
@@ -208,7 +272,11 @@ export function usePeerGame(onSoundCue: (cue: SoundCue) => void) {
           });
           p.once('error', (err) => {
             clearTimeout(timeout);
-            p.destroy();
+            try {
+              p.destroy();
+            } catch {
+              // ignore
+            }
             reject(err);
           });
         });
@@ -230,11 +298,13 @@ export function usePeerGame(onSoundCue: (cue: SoundCue) => void) {
       cleanupPeer();
       saveGuestSession(null);
       setError(null);
+      setStatusMessage('ルームを作成中…（サーバー接続）');
       setReconnecting(false);
 
       try {
         const { peer, roomCode } = await openHostPeer();
         peerRef.current = peer;
+        setStatusMessage(null);
 
         const evictBrokenConn = (peerId: string, conn: DataConnection) => {
           if (hostConnsRef.current.get(peerId) === conn) {
@@ -263,7 +333,9 @@ export function usePeerGame(onSoundCue: (cue: SoundCue) => void) {
             for (const [peerId, conn] of Array.from(hostConnsRef.current.entries())) {
               const msg: PeerMessageFromHost = { type: 'room:state', state };
               if (!safeSend(conn, msg)) {
-                if (!conn.open) {
+                const dc = getDataChannel(conn);
+                // Only evict connections whose channel is actually closed; never kill a still-connecting channel!
+                if (!conn.open && (!dc || dc.readyState === 'closed' || dc.readyState === 'closing')) {
                   evictBrokenConn(peerId, conn);
                 }
               }
@@ -309,23 +381,29 @@ export function usePeerGame(onSoundCue: (cue: SoundCue) => void) {
 
         const sendErr = (conn: DataConnection, res: { ok: boolean; error?: string }) => {
           if (!res.ok && res.error) {
-            safeSend(conn, { type: 'room:error', message: res.error } satisfies PeerMessageFromHost);
+            sendReliable(conn, { type: 'room:error', message: res.error } satisfies PeerMessageFromHost);
           }
         };
 
         peer.on('connection', (conn) => {
-          hostConnsRef.current.set(conn.peer, conn);
+          // Register in hostConnsRef only once open or on first authenticated message (never evict mid-handshake!)
+          conn.on('open', () => {
+            if (!hostConnsRef.current.has(conn.peer)) {
+              hostConnsRef.current.set(conn.peer, conn);
+            }
+          });
 
           conn.on('data', (raw) => {
             const msg = raw as PeerMessageFromClient;
             if (!msg || typeof msg !== 'object') return;
 
             if (msg.type === 'ping') {
-              safeSend(conn, { type: 'pong', ts: msg.ts } satisfies PeerMessageFromHost);
+              sendReliable(conn, { type: 'pong', ts: msg.ts } satisfies PeerMessageFromHost);
               return;
             }
 
             if (msg.type === 'room:join') {
+              hostConnsRef.current.set(conn.peer, conn);
               const res = gm.joinRoom(conn.peer, msg.roomCode, msg.playerName, msg.token);
               if (res.ok) {
                 const prevPeerId = playerPeerMapRef.current.get(res.playerId);
@@ -341,7 +419,7 @@ export function usePeerGame(onSoundCue: (cue: SoundCue) => void) {
                 playerPeerMapRef.current.set(res.playerId, conn.peer);
               }
 
-              safeSend(conn, {
+              sendReliable(conn, {
                 type: 'join_ack',
                 res: res.ok
                   ? {
@@ -356,13 +434,14 @@ export function usePeerGame(onSoundCue: (cue: SoundCue) => void) {
 
               if (res.ok) {
                 const st = gm.getPublicState(res.roomCode);
-                if (st) safeSend(conn, { type: 'room:state', state: st } satisfies PeerMessageFromHost);
+                if (st) sendReliable(conn, { type: 'room:state', state: st } satisfies PeerMessageFromHost);
                 const ps = gm.getPersonalState(res.roomCode, res.playerId);
-                if (ps) safeSend(conn, { type: 'player:personal', personal: ps } satisfies PeerMessageFromHost);
+                if (ps) sendReliable(conn, { type: 'player:personal', personal: ps } satisfies PeerMessageFromHost);
               }
             } else if (msg.type === 'room:join_monitor') {
+              hostConnsRef.current.set(conn.peer, conn);
               const res = gm.joinMonitor(conn.peer, msg.roomCode);
-              safeSend(conn, {
+              sendReliable(conn, {
                 type: 'join_ack',
                 res: res.ok
                   ? { ok: true, roomCode: res.roomCode, playerId: null, token: '', isHost: false }
@@ -370,7 +449,7 @@ export function usePeerGame(onSoundCue: (cue: SoundCue) => void) {
               } satisfies PeerMessageFromHost);
               if (res.ok) {
                 const st = gm.getPublicState(res.roomCode);
-                if (st) safeSend(conn, { type: 'room:state', state: st } satisfies PeerMessageFromHost);
+                if (st) sendReliable(conn, { type: 'room:state', state: st } satisfies PeerMessageFromHost);
               }
             } else if (msg.type === 'game:proceed_intro') {
               sendErr(conn, gm.proceedFromIntro(conn.peer, msg.roomCode));
@@ -408,8 +487,14 @@ export function usePeerGame(onSoundCue: (cue: SoundCue) => void) {
           });
         });
 
-        peer.on('error', () => {
-          if (!peer.destroyed && peer.disconnected) {
+        peer.on('error', (err) => {
+          if (peer.destroyed) return;
+          if (
+            err.type === 'network' ||
+            err.type === 'server-error' ||
+            err.type === 'socket-error' ||
+            peer.disconnected
+          ) {
             setTimeout(() => {
               if (!peer.destroyed && peer.disconnected) {
                 try {
@@ -432,7 +517,7 @@ export function usePeerGame(onSoundCue: (cue: SoundCue) => void) {
                   // ignore
                 }
               }
-            }, 1500);
+            }, 1000);
           }
         });
 
@@ -444,11 +529,12 @@ export function usePeerGame(onSoundCue: (cue: SoundCue) => void) {
               // ignore
             }
           }
-        }, 12000);
+        }, 10000);
 
         return true;
       } catch {
         cleanupPeer();
+        setStatusMessage(null);
         setError('ルームの作成に失敗しました。ネットワーク接続を確認してもう一度お試しください。');
         return false;
       }
@@ -468,216 +554,349 @@ export function usePeerGame(onSoundCue: (cue: SoundCue) => void) {
     ): Promise<boolean> => {
       manualLeaveRef.current = false;
       clearTimers();
-      if (clientConnRef.current) {
-        const oldConn = clientConnRef.current;
-        clientConnRef.current = null;
-        try {
-          oldConn.close();
-        } catch {
-          // ignore
-        }
-      }
+      const runId = ++connectRunIdRef.current;
 
       if (!isAutoReconnect) {
         setError(null);
       }
-      const roomCode = rawRoomCode.trim().toUpperCase();
+
+      const roomCode = normalizeRoomCode(rawRoomCode);
+      const joinToken = role === 'player' ? existingToken || createClientToken() : undefined;
+      const maxAttempts = isAutoReconnect ? 1 : MAX_INITIAL_ATTEMPTS;
 
       return new Promise((resolve) => {
         let settled = false;
+
+        const destroyGuestTransport = () => {
+          clearAttemptTimers();
+          if (clientConnRef.current) {
+            const oldConn = clientConnRef.current;
+            clientConnRef.current = null;
+            try {
+              oldConn.close();
+            } catch {
+              // ignore
+            }
+          }
+          if (peerRef.current) {
+            const oldPeer = peerRef.current;
+            peerRef.current = null;
+            try {
+              oldPeer.destroy();
+            } catch {
+              // ignore
+            }
+          }
+        };
+
         const finish = (ok: boolean, errMsg?: string) => {
           if (settled) return;
           settled = true;
-          clearTimeout(timeoutId);
+          clearAttemptTimers();
           if (!ok) {
             if (isAutoReconnect) {
+              if (errMsg) setStatusMessage(errMsg);
               scheduleGuestReconnectRef.current();
             } else {
-              cleanupPeer();
+              destroyGuestTransport();
+              setStatusMessage(null);
               if (errMsg) setError(errMsg);
             }
           } else {
             reconnectAttemptRef.current = 0;
             setReconnecting(false);
+            setStatusMessage(null);
             setError(null);
           }
           resolve(ok);
         };
 
-        const timeoutId = setTimeout(() => {
-          finish(
-            false,
-            'ホストに接続できませんでした。ルームコードとホスト端末の画面を確認してください。'
+        const startAttempt = (attemptNum: number) => {
+          if (settled || manualLeaveRef.current || connectRunIdRef.current !== runId) return;
+
+          // Full clean peer recreate is far more reliable on Safari/iPadOS & Android after an ICE stall
+          destroyGuestTransport();
+
+          setStatusMessage(
+            attemptNum === 1
+              ? `ルーム ${roomCode} に接続中…（サーバー接続）`
+              : `ルーム ${roomCode} へ再試行中…（${attemptNum}/${maxAttempts}）`
           );
-        }, isAutoReconnect ? 9000 : 12000);
 
-        const attachToPeer = (peer: Peer) => {
-          const conn = peer.connect(`${PEER_PREFIX}${roomCode}`, { reliable: true });
-          clientConnRef.current = conn;
-          lastPongAtRef.current = Date.now();
+          const peer = new Peer(PEER_OPTIONS);
+          peerRef.current = peer;
 
-          conn.on('open', () => {
-            if (clientConnRef.current !== conn) return;
-            lastPongAtRef.current = Date.now();
-            if (role === 'player') {
-              safeSend(conn, {
-                type: 'room:join',
-                roomCode,
-                playerName: playerName.trim(),
-                token: existingToken,
-              } satisfies PeerMessageFromClient);
+          const retryOrFail = (retryNotice: string, finalErr: string) => {
+            if (settled || manualLeaveRef.current || connectRunIdRef.current !== runId) return;
+            clearAttemptTimers();
+            if (attemptNum < maxAttempts) {
+              setStatusMessage(retryNotice);
+              destroyGuestTransport();
+              retryDelayTimerRef.current = setTimeout(() => {
+                retryDelayTimerRef.current = null;
+                startAttempt(attemptNum + 1);
+              }, 1400);
             } else {
-              safeSend(conn, {
-                type: 'room:join_monitor',
-                roomCode,
-              } satisfies PeerMessageFromClient);
+              finish(false, finalErr);
+            }
+          };
+
+          // Timeout if PeerJS signaling server itself doesn't open within 9 seconds
+          handshakeTimerRef.current = setTimeout(() => {
+            if (settled || peerRef.current !== peer) return;
+            if (!peer.open) {
+              retryOrFail(
+                `サーバー接続がタイムアウト（再試行 ${attemptNum}/${maxAttempts}）…`,
+                '接続サーバーに応答がありませんでした。ネットワーク環境を確認してもう一度お試しください。'
+              );
+            }
+          }, 9000);
+
+          const openConnectionToHost = () => {
+            if (settled || peerRef.current !== peer || connectRunIdRef.current !== runId) return;
+            clearAttemptTimers();
+            setStatusMessage(`ルーム ${roomCode} とP2P接続中…`);
+
+            // Use JSON serialization for maximum compatibility across macOS/iPadOS Safari & Android Chrome
+            const conn = peer.connect(`${PEER_PREFIX}${roomCode}`, {
+              reliable: true,
+              serialization: 'json',
+            });
+            clientConnRef.current = conn;
+            lastPongAtRef.current = Date.now();
+
+            // Fail-fast if WebRTC ICE explicitly fails (instead of hanging until timeout)
+            const pc = getPeerConnection(conn);
+            if (pc) {
+              const handleIceState = () => {
+                if (settled || clientConnRef.current !== conn) return;
+                if (pc.iceConnectionState === 'failed' || pc.connectionState === 'failed') {
+                  if (!conn.open) {
+                    retryOrFail(
+                      `P2P接続を再確立しています（再試行 ${attemptNum}/${maxAttempts}）…`,
+                      `ルーム「${roomCode}」へのP2P接続が確立できませんでした。ホストと同じWi-Fiに接続しているか、ホスト画面が開いたままか確認して再試行してください。`
+                    );
+                  }
+                }
+              };
+              pc.addEventListener('iceconnectionstatechange', handleIceState);
+              pc.addEventListener('connectionstatechange', handleIceState);
+            }
+
+            // Guard against silent WebRTC ICE stall (very common on iPadOS Safari / Android tablets)
+            handshakeTimerRef.current = setTimeout(() => {
+              if (settled || clientConnRef.current !== conn) return;
+              if (!conn.open) {
+                retryOrFail(
+                  `P2P接続に時間がかかっています（再試行 ${attemptNum}/${maxAttempts}）…`,
+                  `ルーム「${roomCode}」へのP2P接続が確立できませんでした。ホストと同じWi-Fiに接続しているか、ホスト画面が開いたままか確認して再試行してください。`
+                );
+              }
+            }, 8500);
+
+            conn.on('open', () => {
+              if (settled || clientConnRef.current !== conn || connectRunIdRef.current !== runId) return;
+              clearAttemptTimers();
+              lastPongAtRef.current = Date.now();
+              setStatusMessage('ルームへ参加リクエスト送信中…');
+
+              const sendJoin = () => {
+                if (settled || clientConnRef.current !== conn) return;
+                if (role === 'player') {
+                  safeSend(conn, {
+                    type: 'room:join',
+                    roomCode,
+                    playerName: playerName.trim(),
+                    token: joinToken,
+                  } satisfies PeerMessageFromClient);
+                } else {
+                  safeSend(conn, {
+                    type: 'room:join_monitor',
+                    roomCode,
+                  } satisfies PeerMessageFromClient);
+                }
+              };
+
+              sendJoin();
+
+              // Retry join every 1.5s until join_ack arrives from host
+              let joinRetries = 0;
+              joinRetryIntervalRef.current = setInterval(() => {
+                if (settled || clientConnRef.current !== conn) {
+                  clearAttemptTimers();
+                  return;
+                }
+                joinRetries += 1;
+                if (joinRetries >= 5) {
+                  retryOrFail(
+                    `ホストから応答がありません（再試行 ${attemptNum}/${maxAttempts}）…`,
+                    'ホストから参加応答がありませんでした。ホスト画面が開いたままか確認してもう一度お試しください。'
+                  );
+                  return;
+                }
+                sendJoin();
+              }, 1500);
+            });
+
+            conn.on('data', (raw) => {
+              if (clientConnRef.current !== conn) return;
+              const msg = raw as PeerMessageFromHost;
+              if (!msg || typeof msg !== 'object') return;
+              lastPongAtRef.current = Date.now();
+
+              if (msg.type === 'pong') return;
+
+              if (msg.type === 'join_ack') {
+                if (settled) return;
+                if (!msg.res.ok) {
+                  if (isAutoReconnect) {
+                    saveGuestSession(null);
+                    cleanupPeer();
+                    setSession(null);
+                    setRoomState(null);
+                    setPersonal(null);
+                    setReconnecting(false);
+                    setStatusMessage(null);
+                    setError(msg.res.error);
+                    settled = true;
+                    resolve(false);
+                    return;
+                  }
+                  finish(false, msg.res.error);
+                  return;
+                }
+                const nextSession: SessionInfo = {
+                  roomCode: msg.res.roomCode,
+                  role,
+                  playerId: msg.res.playerId,
+                  playerName: role === 'player' ? playerName.trim() : 'ゲームマスター画面',
+                  token: msg.res.token,
+                  isHost: false,
+                };
+                sessionRef.current = nextSession;
+                setSession(nextSession);
+                saveGuestSession(nextSession);
+
+                if (pingIntervalRef.current) clearInterval(pingIntervalRef.current);
+                pingIntervalRef.current = setInterval(() => {
+                  if (manualLeaveRef.current) return;
+                  const activeConn = clientConnRef.current;
+                  if (!activeConn || !activeConn.open) {
+                    scheduleGuestReconnectRef.current();
+                    return;
+                  }
+                  if (
+                    document.visibilityState === 'visible' &&
+                    Date.now() - lastPongAtRef.current > 24000
+                  ) {
+                    scheduleGuestReconnectRef.current();
+                    return;
+                  }
+                  if (
+                    !safeSend(activeConn, {
+                      type: 'ping',
+                      ts: Date.now(),
+                    } satisfies PeerMessageFromClient)
+                  ) {
+                    scheduleGuestReconnectRef.current();
+                  }
+                }, 6000);
+
+                finish(true);
+              } else if (msg.type === 'room:state') {
+                setRoomState(msg.state);
+              } else if (msg.type === 'player:personal') {
+                setPersonal(msg.personal);
+              } else if (msg.type === 'room:error') {
+                setError(msg.message);
+              } else if (msg.type === 'room:kicked') {
+                manualLeaveRef.current = true;
+                saveGuestSession(null);
+                cleanupPeer();
+                setSession(null);
+                setRoomState(null);
+                setPersonal(null);
+                setReconnecting(false);
+                setStatusMessage(null);
+                setError('ホストによりルームから退出させられました。');
+              } else if (msg.type === 'sound:cue') {
+                onSoundCueRef.current(msg.cue);
+              }
+            });
+
+            conn.on('close', () => {
+              if (manualLeaveRef.current || clientConnRef.current !== conn) return;
+              if (!settled) {
+                retryOrFail(
+                  `ホストとの接続が切れました（再試行 ${attemptNum}/${maxAttempts}）…`,
+                  'ホストとの接続が切断されました。もう一度お試しください。'
+                );
+              } else {
+                setReconnecting(true);
+                setStatusMessage('ホストとの接続が切れました。自動再接続中…');
+                scheduleGuestReconnectRef.current();
+              }
+            });
+
+            conn.on('error', () => {
+              if (manualLeaveRef.current || clientConnRef.current !== conn) return;
+              if (!settled) {
+                retryOrFail(
+                  `接続エラーが発生しました（再試行 ${attemptNum}/${maxAttempts}）…`,
+                  'ホストへの接続に失敗しました。もう一度お試しください。'
+                );
+              } else {
+                setReconnecting(true);
+                setStatusMessage('接続エラーが発生しました。自動再接続中…');
+                scheduleGuestReconnectRef.current();
+              }
+            });
+          };
+
+          peer.on('disconnected', () => {
+            if (peerRef.current !== peer || manualLeaveRef.current) return;
+            if (!settled && !clientConnRef.current?.open) {
+              retryOrFail(
+                `シグナリング接続が切れました（再試行 ${attemptNum}/${maxAttempts}）…`,
+                'シグナリングサーバーとの接続が切れました。もう一度お試しください。'
+              );
             }
           });
 
-          conn.on('data', (raw) => {
-            if (clientConnRef.current !== conn) return;
-            const msg = raw as PeerMessageFromHost;
-            if (!msg || typeof msg !== 'object') return;
-            lastPongAtRef.current = Date.now();
-
-            if (msg.type === 'pong') return;
-
-            if (msg.type === 'join_ack') {
-              if (!msg.res.ok) {
-                if (isAutoReconnect) {
-                  saveGuestSession(null);
-                  cleanupPeer();
-                  setSession(null);
-                  setRoomState(null);
-                  setPersonal(null);
-                  setReconnecting(false);
-                  setError(msg.res.error);
-                  settled = true;
-                  clearTimeout(timeoutId);
-                  resolve(false);
-                  return;
-                }
-                finish(false, msg.res.error);
+          peer.on('error', (err) => {
+            if (peerRef.current !== peer) return;
+            if (!settled) {
+              if (err.type === 'peer-unavailable') {
+                finish(
+                  false,
+                  `ルーム「${roomCode}」が見つかりません。ホスト画面の4文字コードを確認してください。`
+                );
                 return;
               }
-              const nextSession: SessionInfo = {
-                roomCode: msg.res.roomCode,
-                role,
-                playerId: msg.res.playerId,
-                playerName: role === 'player' ? playerName.trim() : 'ゲームマスター画面',
-                token: msg.res.token,
-                isHost: false,
-              };
-              sessionRef.current = nextSession;
-              setSession(nextSession);
-              saveGuestSession(nextSession);
-
-              if (pingIntervalRef.current) clearInterval(pingIntervalRef.current);
-              pingIntervalRef.current = setInterval(() => {
-                if (manualLeaveRef.current) return;
-                const activeConn = clientConnRef.current;
-                if (!activeConn || !activeConn.open) {
-                  scheduleGuestReconnectRef.current();
-                  return;
-                }
-                if (
-                  document.visibilityState === 'visible' &&
-                  Date.now() - lastPongAtRef.current > 20000
-                ) {
-                  scheduleGuestReconnectRef.current();
-                  return;
-                }
-                if (!safeSend(activeConn, { type: 'ping', ts: Date.now() } satisfies PeerMessageFromClient)) {
-                  scheduleGuestReconnectRef.current();
-                }
-              }, 4000);
-
-              finish(true);
-            } else if (msg.type === 'room:state') {
-              setRoomState(msg.state);
-            } else if (msg.type === 'player:personal') {
-              setPersonal(msg.personal);
-            } else if (msg.type === 'room:error') {
-              setError(msg.message);
-            } else if (msg.type === 'room:kicked') {
-              manualLeaveRef.current = true;
-              saveGuestSession(null);
-              cleanupPeer();
-              setSession(null);
-              setRoomState(null);
-              setPersonal(null);
-              setReconnecting(false);
-              setError('ホストによりルームから退出させられました。');
-            } else if (msg.type === 'sound:cue') {
-              onSoundCueRef.current(msg.cue);
-            }
-          });
-
-          conn.on('close', () => {
-            if (manualLeaveRef.current || clientConnRef.current !== conn) return;
-            if (!settled) {
-              finish(false, 'ホストとの接続が切断されました。');
-            } else {
+              retryOrFail(
+                `通信エラー (${err.type})。再試行中（${attemptNum}/${maxAttempts}）…`,
+                `通信エラー (${err.type}) が発生しました。もう一度お試しください。`
+              );
+            } else if (
+              !manualLeaveRef.current &&
+              (!clientConnRef.current || !clientConnRef.current.open)
+            ) {
               setReconnecting(true);
+              setStatusMessage('ホストへ再接続しています…');
               scheduleGuestReconnectRef.current();
             }
           });
 
-          conn.on('error', () => {
-            if (manualLeaveRef.current || clientConnRef.current !== conn) return;
-            if (!settled) {
-              finish(false, 'ホストへの接続に失敗しました。');
-            } else {
-              setReconnecting(true);
-              scheduleGuestReconnectRef.current();
-            }
+          peer.once('open', () => {
+            if (peerRef.current !== peer || settled) return;
+            openConnectionToHost();
           });
         };
 
-        const existingPeer = peerRef.current;
-        if (existingPeer && !existingPeer.destroyed && !existingPeer.disconnected && existingPeer.open) {
-          attachToPeer(existingPeer);
-          return;
-        }
-
-        if (existingPeer) {
-          try {
-            existingPeer.destroy();
-          } catch {
-            // ignore
-          }
-          peerRef.current = null;
-        }
-
-        const peer = new Peer({
-          config: { iceServers: ICE_SERVERS },
-        });
-        peerRef.current = peer;
-
-        peer.on('error', (err) => {
-          if (peerRef.current !== peer) return;
-          if (!settled) {
-            const msg =
-              err.type === 'peer-unavailable'
-                ? 'ルームが見つかりません。4文字のコードを確認してください。'
-                : '通信エラーが発生しました。もう一度お試しください。';
-            finish(false, msg);
-          } else if (
-            !manualLeaveRef.current &&
-            (!clientConnRef.current || !clientConnRef.current.open)
-          ) {
-            setReconnecting(true);
-            scheduleGuestReconnectRef.current();
-          }
-        });
-
-        peer.once('open', () => {
-          if (peerRef.current !== peer) return;
-          attachToPeer(peer);
-        });
+        startAttempt(1);
       });
     },
-    [clearTimers, cleanupPeer]
+    [clearAttemptTimers, clearTimers, cleanupPeer]
   );
 
   scheduleGuestReconnectRef.current = () => {
@@ -689,11 +908,12 @@ export function usePeerGame(onSoundCue: (cue: SoundCue) => void) {
     const attempt = reconnectAttemptRef.current;
     if (attempt >= 15) {
       setReconnecting(false);
+      setStatusMessage(null);
       setError('接続が切れたまま復帰できませんでした。「再接続」ボタンを押してお試しください。');
       return;
     }
 
-    const delayMs = Math.min(4500, 1000 + attempt * 650);
+    const delayMs = Math.min(4500, 1200 + attempt * 650);
     reconnectAttemptRef.current = attempt + 1;
 
     reconnectTimerRef.current = setTimeout(() => {
@@ -711,14 +931,6 @@ export function usePeerGame(onSoundCue: (cue: SoundCue) => void) {
     reconnectAttemptRef.current = 0;
     setReconnecting(true);
     setError(null);
-    if (peerRef.current) {
-      try {
-        peerRef.current.destroy();
-      } catch {
-        // ignore
-      }
-      peerRef.current = null;
-    }
     connectAsGuest(cur.roomCode, cur.role, cur.playerName, cur.token, true);
   }, [clearTimers, connectAsGuest]);
 
@@ -740,10 +952,12 @@ export function usePeerGame(onSoundCue: (cue: SoundCue) => void) {
       }
 
       const conn = clientConnRef.current;
-      if (!conn || !conn.open) {
+      const dc = getDataChannel(conn);
+      if (!conn || !conn.open || (dc && dc.readyState !== 'open')) {
         clearTimers();
         reconnectAttemptRef.current = 0;
         setReconnecting(true);
+        setStatusMessage('画面復帰を検知しました。再接続中…');
         connectAsGuest(cur.roomCode, cur.role, cur.playerName, cur.token, true);
         return;
       }
@@ -753,6 +967,7 @@ export function usePeerGame(onSoundCue: (cue: SoundCue) => void) {
         clearTimers();
         reconnectAttemptRef.current = 0;
         setReconnecting(true);
+        setStatusMessage('接続が切断されていました。再接続中…');
         connectAsGuest(cur.roomCode, cur.role, cur.playerName, cur.token, true);
         return;
       }
@@ -767,16 +982,19 @@ export function usePeerGame(onSoundCue: (cue: SoundCue) => void) {
           clearTimers();
           reconnectAttemptRef.current = 0;
           setReconnecting(true);
+          setStatusMessage('ホスト応答なし。自動再接続中…');
           connectAsGuest(latest.roomCode, latest.role, latest.playerName, latest.token, true);
         }
-      }, 3000);
+      }, 3500);
     };
 
     document.addEventListener('visibilitychange', handleVisibilityOrOnline);
     window.addEventListener('online', handleVisibilityOrOnline);
+    window.addEventListener('pageshow', handleVisibilityOrOnline);
     return () => {
       document.removeEventListener('visibilitychange', handleVisibilityOrOnline);
       window.removeEventListener('online', handleVisibilityOrOnline);
+      window.removeEventListener('pageshow', handleVisibilityOrOnline);
     };
   }, [clearTimers, connectAsGuest]);
 
@@ -788,12 +1006,13 @@ export function usePeerGame(onSoundCue: (cue: SoundCue) => void) {
     const saved = loadGuestSession();
     if (!saved) return;
     const params = new URLSearchParams(window.location.search);
-    const urlCode = (params.get('join') || params.get('board') || '').toUpperCase();
+    const urlCode = normalizeRoomCode(params.get('join') || params.get('board') || '');
     if (urlCode && urlCode !== saved.roomCode) return;
 
     sessionRef.current = saved;
     setSession(saved);
     setReconnecting(true);
+    setStatusMessage('前回のセッションへ再接続中…');
     connectAsGuest(saved.roomCode, saved.role, saved.playerName, saved.token, true);
   }, [connectAsGuest]);
 
@@ -816,6 +1035,7 @@ export function usePeerGame(onSoundCue: (cue: SoundCue) => void) {
     setRoomState(null);
     setPersonal(null);
     setReconnecting(false);
+    setStatusMessage(null);
     setError(null);
   }, [cleanupPeer]);
 
@@ -988,6 +1208,7 @@ export function usePeerGame(onSoundCue: (cue: SoundCue) => void) {
     personal,
     error,
     setError,
+    statusMessage,
     reconnecting,
     retryReconnectNow,
     createRoom,

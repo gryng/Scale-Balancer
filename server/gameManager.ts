@@ -114,6 +114,18 @@ export function generateRoomCode(): string {
   return code;
 }
 
+/**
+ * Normalizes room code input (converts full-width alphanumerics from Japanese iPad/Android IMEs,
+ * strips spaces/symbols, uppercases, and limits to 4 characters).
+ */
+export function normalizeRoomCode(raw: string): string {
+  return raw
+    .replace(/[Ａ-Ｚａ-ｚ０-９]/g, (ch) => String.fromCharCode(ch.charCodeAt(0) - 0xfee0))
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '')
+    .slice(0, 4);
+}
+
 function randomId(prefix: string): string {
   return `${prefix}_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36).slice(-4)}`;
 }
@@ -220,24 +232,26 @@ export class GameManager {
     rawPlayerName: string,
     token?: string
   ): { ok: true; roomCode: string; playerId: string; token: string } | { ok: false; error: string } {
-    const roomCode = rawRoomCode.trim().toUpperCase();
+    const roomCode = normalizeRoomCode(rawRoomCode);
     const room = this.rooms.get(roomCode);
     if (!room) {
       return { ok: false, error: 'ルームが見つかりません。4文字のコードを確認してください。' };
     }
 
-    if (token) {
-      const existing = room.players.find((p) => p.token === token);
-      if (existing) {
-        if (existing.socketId && existing.socketId !== socketId) {
-          this.socketToRoom.delete(existing.socketId);
-        }
-        existing.socketId = socketId;
-        existing.connected = true;
-        this.socketToRoom.set(socketId, roomCode);
-        this.callbacks.onRoomUpdate(roomCode);
-        return { ok: true, roomCode, playerId: existing.id, token: existing.token };
+    const cleanToken = token?.trim() || undefined;
+    const existing =
+      (cleanToken ? room.players.find((p) => p.token === cleanToken) : undefined) ??
+      room.players.find((p) => p.socketId === socketId);
+
+    if (existing) {
+      if (existing.socketId && existing.socketId !== socketId) {
+        this.socketToRoom.delete(existing.socketId);
       }
+      existing.socketId = socketId;
+      existing.connected = true;
+      this.socketToRoom.set(socketId, roomCode);
+      this.callbacks.onRoomUpdate(roomCode);
+      return { ok: true, roomCode, playerId: existing.id, token: existing.token };
     }
 
     if (room.phase !== 'LOBBY') {
@@ -260,7 +274,7 @@ export class GameManager {
     const newPlayer: InternalPlayer = {
       id: randomId('p'),
       name,
-      token: randomId('tok'),
+      token: cleanToken || randomId('tok'),
       socketId,
       connected: true,
       isHost: false,
@@ -283,7 +297,7 @@ export class GameManager {
     socketId: string,
     rawRoomCode: string
   ): { ok: true; roomCode: string } | { ok: false; error: string } {
-    const roomCode = rawRoomCode.trim().toUpperCase();
+    const roomCode = normalizeRoomCode(rawRoomCode);
     const room = this.rooms.get(roomCode);
     if (!room) {
       return { ok: false, error: 'ルームが見つかりません。4文字のコードを確認してください。' };
