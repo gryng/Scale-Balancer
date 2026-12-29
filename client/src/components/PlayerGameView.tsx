@@ -1,5 +1,11 @@
 import React, { useEffect, useState } from 'react';
-import { ChoiceKey, PersonalState, PublicCard, PublicRoomState } from '../../../shared/types';
+import {
+  ChoiceKey,
+  PersonalState,
+  PlayerRole,
+  PublicCard,
+  PublicRoomState,
+} from '../../../shared/types';
 import { getPhaseGuide, getRoleMeta, ROUND_STEPS } from '../utils/gameFlow';
 import { BalanceScale } from './BalanceScale';
 import { TabletopCard } from './TabletopCard';
@@ -8,6 +14,7 @@ import { BalancerVerdictShowcase, ChallengerVerdictShowcase } from './VerdictSho
 interface PlayerGameViewProps {
   roomState: PublicRoomState;
   personal: PersonalState | null;
+  myPlayerId: string | null;
   isHost: boolean;
   onProceedFromIntro: () => void;
   onRerollTheme: () => void;
@@ -26,6 +33,7 @@ const PHONE_TILTS = [-2.0, 1.6, -1.4, 1.8, -1.6, 1.4];
 export const PlayerGameView: React.FC<PlayerGameViewProps> = ({
   roomState,
   personal,
+  myPlayerId,
   isHost,
   onProceedFromIntro,
   onRerollTheme,
@@ -39,7 +47,16 @@ export const PlayerGameView: React.FC<PlayerGameViewProps> = ({
   onNextRound,
 }) => {
   const round = roomState.round;
-  const role = personal?.role ?? null;
+  const role: PlayerRole | null =
+    round && myPlayerId
+      ? round.challengerId === myPlayerId
+        ? 'CHALLENGER'
+        : round.balancerId === myPlayerId
+          ? 'BALANCER'
+          : round.responderIds.includes(myPlayerId)
+            ? 'RESPONDER'
+            : null
+      : personal?.role ?? null;
   const isChallenger = role === 'CHALLENGER';
   const isBalancer = role === 'BALANCER';
   const isResponder = role === 'RESPONDER';
@@ -54,11 +71,19 @@ export const PlayerGameView: React.FC<PlayerGameViewProps> = ({
   const serverThemeText =
     activeThemeSlot === 1 ? round?.theme1.themeText ?? '' : round?.theme2.themeText ?? '';
 
+  const myAnswer =
+    activeThemeSlot === 1 ? personal?.myAnswerTheme1 ?? null : personal?.myAnswerTheme2 ?? null;
+  const hasAnswered =
+    round && myPlayerId !== null
+      ? (activeThemeSlot === 1 ? round.theme1 : round.theme2).answeredPlayerIds.includes(myPlayerId)
+      : myAnswer !== null;
+
   const [themeInput, setThemeInput] = useState(serverThemeText);
   const [choiceAInput, setChoiceAInput] = useState('');
   const [choiceBInput, setChoiceBInput] = useState('');
   const [pickedChoice, setPickedChoice] = useState<ChoiceKey | null>(null);
   const [changingAnswer, setChangingAnswer] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
 
   useEffect(() => {
     setThemeInput(serverThemeText);
@@ -71,11 +96,27 @@ export const PlayerGameView: React.FC<PlayerGameViewProps> = ({
     setChangingAnswer(false);
   }, [roomState.phase, roomState.currentRound]);
 
+  useEffect(() => {
+    setSubmitting(false);
+  }, [
+    roomState.phase,
+    roomState.currentRound,
+    serverThemeText,
+    round?.selectedCardId,
+    round?.pendingReveal?.cardId,
+    hasAnswered,
+    myAnswer,
+  ]);
+
+  useEffect(() => {
+    if (!submitting) return;
+    const t = setTimeout(() => setSubmitting(false), 2500);
+    return () => clearTimeout(t);
+  }, [submitting]);
+
   if (!round) return null;
 
   const activeTheme = activeThemeSlot === 1 ? round.theme1 : round.theme2;
-  const myAnswer =
-    activeThemeSlot === 1 ? personal?.myAnswerTheme1 ?? null : personal?.myAnswerTheme2 ?? null;
   const responders = roomState.players.filter((p) => round.responderIds.includes(p.id));
   const isFinalRound = roomState.currentRound >= roomState.totalRounds;
 
@@ -103,39 +144,49 @@ export const PlayerGameView: React.FC<PlayerGameViewProps> = ({
   const roleMeta = getRoleMeta(role, round.targetHalfCount, roomState.config.balancerPoints);
   const phaseGuide = getPhaseGuide(roomState);
 
-  const canDeclare = isChallenger || isHost;
-  const canRevealRemaining = isChallenger || isBalancer || isHost;
+  const canDeclare = isChallenger;
+  const canRevealRemaining = isChallenger || isBalancer;
+  const showDeclareDock = Boolean(
+    roomState.phase === 'REVEAL' &&
+      !pending &&
+      round.streakActive &&
+      selectedCard &&
+      selectedTheme &&
+      canDeclare
+  );
 
   // Determine clearly whether THIS player needs to tap anything right now
   const isMyActionTurn =
-    (roomState.phase === 'ROUND_INTRO' && (isChallenger || isHost)) ||
+    (roomState.phase === 'ROUND_INTRO' && isChallenger) ||
     ((roomState.phase === 'THEME1_CHALLENGER' || roomState.phase === 'THEME2_CHALLENGER') &&
-      (isChallenger || isHost)) ||
+      isChallenger) ||
     ((roomState.phase === 'THEME1_BALANCER' || roomState.phase === 'THEME2_BALANCER') &&
-      (isBalancer || isHost)) ||
+      isBalancer) ||
     ((roomState.phase === 'THEME1_ANSWER' || roomState.phase === 'THEME2_ANSWER') &&
       isResponder &&
-      (myAnswer === null || changingAnswer)) ||
+      (!hasAnswered || changingAnswer)) ||
     (roomState.phase === 'REVEAL' && round.streakActive && !pending && canDeclare) ||
     (roomState.phase === 'CHALLENGER_VERDICT' && canRevealRemaining) ||
     (roomState.phase === 'ROUND_RESULT' && isHost);
 
   const handleChallengerSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!themeInput.trim() || !choiceAInput.trim()) return;
+    if (submitting || !themeInput.trim() || !choiceAInput.trim()) return;
+    setSubmitting(true);
     onSubmitChallengerChoice(themeInput.trim(), choiceAInput.trim());
   };
 
   const handleBalancerSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!choiceBInput.trim()) return;
+    if (submitting || !choiceBInput.trim()) return;
+    setSubmitting(true);
     onSubmitBalancerChoice(choiceBInput.trim());
   };
 
   const handleSubmitChoice = () => {
-    if (!pickedChoice) return;
+    if (submitting || !pickedChoice) return;
+    setSubmitting(true);
     onSubmitAnswer(pickedChoice);
-    setPickedChoice(null);
     setChangingAnswer(false);
   };
 
@@ -149,7 +200,7 @@ export const PlayerGameView: React.FC<PlayerGameViewProps> = ({
   };
 
   return (
-    <main className="phone-tabletop">
+    <main className={`phone-tabletop ${showDeclareDock ? 'phone-tabletop--with-dock' : ''}`}>
       {/* 1. UNMISTAKABLE ROLE IDENTITY BANNER (Always visible!) */}
       <header className={`player-role-banner player-role-banner--${roleMeta.accent}`}>
         <div className="player-role-banner-top">
@@ -237,14 +288,19 @@ export const PlayerGameView: React.FC<PlayerGameViewProps> = ({
             </div>
           </div>
 
-          {isChallenger || isHost ? (
+          {isChallenger ? (
             <button
               type="button"
               id="btn-proceed-intro"
               className="btn btn-primary btn-full btn-lg"
-              onClick={onProceedFromIntro}
+              disabled={submitting}
+              onClick={() => {
+                if (submitting) return;
+                setSubmitting(true);
+                onProceedFromIntro();
+              }}
             >
-              お題1をはじめる ▶
+              {submitting ? '送信中…' : 'お題1をはじめる ▶'}
             </button>
           ) : (
             <div className="wait-card" role="status">
@@ -272,7 +328,7 @@ export const PlayerGameView: React.FC<PlayerGameViewProps> = ({
             </div>
           )}
 
-          {isChallenger || isHost ? (
+          {isChallenger ? (
             <form onSubmit={handleChallengerSubmit} className="phone-stage-stack">
               <div className="turn-prompt-banner turn-prompt-banner--a">
                 👇 あなたの出番！ お題{activeThemeSlot}と【選択肢A】を決めよう
@@ -295,7 +351,12 @@ export const PlayerGameView: React.FC<PlayerGameViewProps> = ({
                       type="button"
                       id="btn-reroll-theme"
                       className="btn btn-secondary btn-sm"
-                      onClick={onRerollTheme}
+                      disabled={submitting}
+                      onClick={() => {
+                        if (submitting) return;
+                        setSubmitting(true);
+                        onRerollTheme();
+                      }}
                     >
                       🎲 別のお題
                     </button>
@@ -306,7 +367,10 @@ export const PlayerGameView: React.FC<PlayerGameViewProps> = ({
                     rows={2}
                     maxLength={60}
                     value={themeInput}
-                    onChange={(e) => setThemeInput(e.target.value.replace(/\r?\n/g, ''))}
+                    onChange={(e) => {
+                      setSubmitting(false);
+                      setThemeInput(e.target.value.replace(/\r?\n/g, ''));
+                    }}
                     placeholder="お題を入力…"
                     aria-label="お題"
                     style={{ resize: 'none', lineHeight: 1.4 }}
@@ -327,7 +391,10 @@ export const PlayerGameView: React.FC<PlayerGameViewProps> = ({
                     type="text"
                     maxLength={30}
                     value={choiceAInput}
-                    onChange={(e) => setChoiceAInput(e.target.value)}
+                    onChange={(e) => {
+                      setSubmitting(false);
+                      setChoiceAInput(e.target.value);
+                    }}
                     placeholder="例：黒 ／ 旅行 ／ 寿司"
                     aria-label="選択肢A"
                     required
@@ -342,9 +409,9 @@ export const PlayerGameView: React.FC<PlayerGameViewProps> = ({
                 type="submit"
                 id="btn-submit-choice-a"
                 className="btn btn-choice-a btn-full btn-lg"
-                disabled={!themeInput.trim() || !choiceAInput.trim()}
+                disabled={submitting || !themeInput.trim() || !choiceAInput.trim()}
               >
-                選択肢Aを決定する ▶
+                {submitting ? '送信中…' : '選択肢Aを決定する ▶'}
               </button>
             </form>
           ) : (
@@ -394,7 +461,7 @@ export const PlayerGameView: React.FC<PlayerGameViewProps> = ({
             </span>
           </div>
 
-          {isBalancer || isHost ? (
+          {isBalancer ? (
             <form onSubmit={handleBalancerSubmit} className="phone-stage-stack">
               <div className="turn-prompt-banner turn-prompt-banner--b">
                 👇 あなたの出番！ 半々に割れそうな【選択肢B】を決めよう
@@ -411,7 +478,10 @@ export const PlayerGameView: React.FC<PlayerGameViewProps> = ({
                     type="text"
                     maxLength={30}
                     value={choiceBInput}
-                    onChange={(e) => setChoiceBInput(e.target.value)}
+                    onChange={(e) => {
+                      setSubmitting(false);
+                      setChoiceBInput(e.target.value);
+                    }}
                     placeholder="ちょうど半々に割れる対抗案…"
                     aria-label="選択肢B"
                     required
@@ -426,9 +496,9 @@ export const PlayerGameView: React.FC<PlayerGameViewProps> = ({
                 type="submit"
                 id="btn-submit-choice-b"
                 className="btn btn-choice-b btn-full btn-lg"
-                disabled={!choiceBInput.trim()}
+                disabled={submitting || !choiceBInput.trim()}
               >
-                選択肢Bを決定する ▶
+                {submitting ? '送信中…' : '選択肢Bを決定する ▶'}
               </button>
             </form>
           ) : (
@@ -456,7 +526,7 @@ export const PlayerGameView: React.FC<PlayerGameViewProps> = ({
           </div>
 
           {isResponder ? (
-            myAnswer === null || changingAnswer ? (
+            !hasAnswered || changingAnswer ? (
               <div className="hand-stage" style={{ gap: 14 }}>
                 <div className="turn-prompt-banner turn-prompt-banner--brass" style={{ width: '100%' }}>
                   👇 あなたの出番！ 好きな方をタップ
@@ -475,7 +545,10 @@ export const PlayerGameView: React.FC<PlayerGameViewProps> = ({
                     ]
                       .filter(Boolean)
                       .join(' ')}
-                    onClick={() => setPickedChoice((prev) => (prev === 'A' ? null : 'A'))}
+                    onClick={() => {
+                      setSubmitting(false);
+                      setPickedChoice((prev) => (prev === 'A' ? null : 'A'));
+                    }}
                   >
                     <div className="hand-card-face hand-card-face--a">
                       <span className="tcard-corner-idx tcard-corner-idx--tl">A</span>
@@ -497,7 +570,10 @@ export const PlayerGameView: React.FC<PlayerGameViewProps> = ({
                     ]
                       .filter(Boolean)
                       .join(' ')}
-                    onClick={() => setPickedChoice((prev) => (prev === 'B' ? null : 'B'))}
+                    onClick={() => {
+                      setSubmitting(false);
+                      setPickedChoice((prev) => (prev === 'B' ? null : 'B'));
+                    }}
                   >
                     <div className="hand-card-face hand-card-face--b">
                       <span className="tcard-corner-idx tcard-corner-idx--tl">B</span>
@@ -520,12 +596,14 @@ export const PlayerGameView: React.FC<PlayerGameViewProps> = ({
                           ? 'btn-choice-b'
                           : 'btn-primary'
                     }`}
-                    disabled={!pickedChoice}
+                    disabled={submitting || !pickedChoice}
                     onClick={handleSubmitChoice}
                   >
-                    {pickedChoice
-                      ? `「${pickedChoice === 'A' ? activeTheme.choiceA : activeTheme.choiceB}」に決定して送る`
-                      : 'まず A か B をタップ！'}
+                    {submitting
+                      ? '送信中…'
+                      : pickedChoice
+                        ? `「${pickedChoice === 'A' ? activeTheme.choiceA : activeTheme.choiceB}」に決定して送る`
+                        : 'まず A か B をタップ！'}
                   </button>
                   {changingAnswer && (
                     <button
@@ -557,6 +635,7 @@ export const PlayerGameView: React.FC<PlayerGameViewProps> = ({
                   id="btn-change-answer"
                   className="btn btn-secondary btn-sm"
                   onClick={() => {
+                    setSubmitting(false);
                     setPickedChoice(myAnswer);
                     setChangingAnswer(true);
                   }}
@@ -664,45 +743,33 @@ export const PlayerGameView: React.FC<PlayerGameViewProps> = ({
             </div>
           )}
 
-          {/* REVEAL: Challenger Declaration Box */}
-          {roomState.phase === 'REVEAL' && !pending && round.streakActive && selectedCard && selectedTheme && (
-            <div className="table-action-plaque">
-              <div style={{ fontSize: '0.96rem', fontWeight: 800 }}>
-                {selectedCard.playerName} さん ／ お題{selectedCard.slot}「{selectedTheme.themeText}」
-              </div>
-              {canDeclare ? (
-                <div style={{ display: 'flex', flexDirection: 'column', gap: 10, width: '100%' }}>
-                  <button
-                    type="button"
-                    id="btn-declare-a"
-                    className="btn btn-choice-a btn-full btn-lg"
-                    onClick={() => onDeclareAndFlip(selectedCard.cardId, 'A')}
-                  >
-                    A「{selectedTheme.choiceA}」と予想して開く！
-                  </button>
-                  <button
-                    type="button"
-                    id="btn-declare-b"
-                    className="btn btn-choice-b btn-full btn-lg"
-                    onClick={() => onDeclareAndFlip(selectedCard.cardId, 'B')}
-                  >
-                    B「{selectedTheme.choiceB}」と予想して開く！
-                  </button>
+          {/* REVEAL: Waiting Plaque for non-Challengers when a card is selected */}
+          {roomState.phase === 'REVEAL' &&
+            !pending &&
+            round.streakActive &&
+            selectedCard &&
+            selectedTheme &&
+            !canDeclare && (
+              <div className="table-action-plaque">
+                <div style={{ fontSize: '0.96rem', fontWeight: 800 }}>
+                  {selectedCard.playerName} さん ／ お題{selectedCard.slot}「{selectedTheme.themeText}」
                 </div>
-              ) : (
                 <p className="field-hint">
                   ☕ 挑戦者「{round.challengerName}」が予想を宣言するのを待っています…
                 </p>
-              )}
-            </div>
-          )}
+              </div>
+            )}
 
           {/* ACT 1: CHALLENGER VERDICT */}
           {roomState.phase === 'CHALLENGER_VERDICT' && (
             <ChallengerVerdictShowcase
               round={round}
               canProceed={canRevealRemaining}
-              onProceedToBalancer={onRevealAllRemaining}
+              onProceedToBalancer={() => {
+                if (submitting) return;
+                setSubmitting(true);
+                onRevealAllRemaining();
+              }}
               compact
             />
           )}
@@ -713,7 +780,11 @@ export const PlayerGameView: React.FC<PlayerGameViewProps> = ({
               round={round}
               isHost={isHost}
               isFinalRound={isFinalRound}
-              onNextRound={onNextRound}
+              onNextRound={() => {
+                if (submitting) return;
+                setSubmitting(true);
+                onNextRound();
+              }}
               compact
             />
           )}
@@ -762,6 +833,54 @@ export const PlayerGameView: React.FC<PlayerGameViewProps> = ({
             </div>
           ))}
         </section>
+      )}
+
+      {/* REVEAL: Sticky Bottom Declaration Dock for Challenger */}
+      {showDeclareDock && selectedCard && selectedTheme && (
+        <div className="phone-declare-dock" role="region" aria-label="予想の宣言">
+          <div className="phone-declare-dock-head">
+            <div className="phone-declare-dock-title">
+              {selectedCard.playerName} さん ／ お題{selectedCard.slot}「{selectedTheme.themeText}」
+            </div>
+            <button
+              type="button"
+              className="phone-declare-dock-close"
+              aria-label="選択を解除"
+              disabled={submitting}
+              onClick={() => onSelectCard(null)}
+            >
+              ×
+            </button>
+          </div>
+          <div className="phone-declare-dock-actions">
+            <button
+              type="button"
+              id="btn-declare-a"
+              className="btn btn-choice-a btn-full btn-lg"
+              disabled={submitting}
+              onClick={() => {
+                if (submitting) return;
+                setSubmitting(true);
+                onDeclareAndFlip(selectedCard.cardId, 'A');
+              }}
+            >
+              {submitting ? '送信中…' : `A「${selectedTheme.choiceA}」と予想して開く！`}
+            </button>
+            <button
+              type="button"
+              id="btn-declare-b"
+              className="btn btn-choice-b btn-full btn-lg"
+              disabled={submitting}
+              onClick={() => {
+                if (submitting) return;
+                setSubmitting(true);
+                onDeclareAndFlip(selectedCard.cardId, 'B');
+              }}
+            >
+              {submitting ? '送信中…' : `B「${selectedTheme.choiceB}」と予想して開く！`}
+            </button>
+          </div>
+        </div>
       )}
     </main>
   );

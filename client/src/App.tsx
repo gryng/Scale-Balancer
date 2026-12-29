@@ -273,52 +273,64 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      {game.reconnecting && (
-        <div style={{ maxWidth: 580, width: '100%', margin: '12px auto 0', padding: '0 16px' }}>
-          <div
-            className="error-banner"
-            style={{
-              background: 'var(--mustard-soft)',
-              borderColor: 'var(--border-ink)',
-              color: 'var(--ink-primary)',
-            }}
-            role="status"
-          >
-            <span>{game.statusMessage || 'ホストへ再接続しています...'}</span>
-            <button
-              type="button"
-              className="btn btn-sm btn-secondary"
-              onClick={game.retryReconnectNow}
+      {(game.reconnecting || game.error) && (
+        <div
+          style={{
+            maxWidth: 580,
+            width: '100%',
+            margin: isActiveGMTable ? '10px auto 0' : '68px auto 0',
+            padding: '0 16px',
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 8,
+            position: 'relative',
+            zIndex: 45,
+          }}
+        >
+          {game.reconnecting && (
+            <div
+              className="error-banner"
+              style={{
+                background: 'var(--mustard-soft)',
+                borderColor: 'var(--border-ink)',
+                color: 'var(--ink-primary)',
+              }}
+              role="status"
             >
-              今すぐ再接続
-            </button>
-          </div>
-        </div>
-      )}
-
-      {game.error && (
-        <div style={{ maxWidth: 580, width: '100%', margin: '12px auto 0', padding: '0 16px' }}>
-          <div className="error-banner" role="alert">
-            <span>{game.error}</span>
-            <div style={{ display: 'flex', gap: 6 }}>
-              {game.session && !game.session.isHost && (
-                <button
-                  type="button"
-                  className="btn btn-sm btn-primary"
-                  onClick={game.retryReconnectNow}
-                >
-                  再接続
-                </button>
-              )}
+              <span>{game.statusMessage || 'ホストへ再接続しています...'}</span>
               <button
                 type="button"
                 className="btn btn-sm btn-secondary"
-                onClick={() => game.setError(null)}
+                onClick={game.retryReconnectNow}
               >
-                閉じる
+                今すぐ再接続
               </button>
             </div>
-          </div>
+          )}
+
+          {game.error && (
+            <div className="error-banner" role="alert">
+              <span>{game.error}</span>
+              <div style={{ display: 'flex', gap: 6 }}>
+                {game.session && !game.session.isHost && (
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-primary"
+                    onClick={game.retryReconnectNow}
+                  >
+                    再接続
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn btn-sm btn-secondary"
+                  onClick={() => game.setError(null)}
+                >
+                  閉じる
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
 
@@ -369,6 +381,7 @@ export const App: React.FC = () => {
         <PlayerGameView
           roomState={effectiveRoomState}
           personal={effectivePersonal}
+          myPlayerId={effectiveSession?.playerId ?? null}
           isHost={isHost}
           onProceedFromIntro={game.proceedFromIntro}
           onRerollTheme={game.rerollTheme}

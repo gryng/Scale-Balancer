@@ -482,14 +482,18 @@ export class GameManager {
     return room.hostSocketId === socketId;
   }
 
+  private isMonitorHost(room: InternalRoom, socketId: string): boolean {
+    return room.hostSocketId === socketId && room.hostRole === 'monitor';
+  }
+
   public proceedFromIntro(socketId: string, roomCode: string): { ok: boolean; error?: string } {
     const room = this.rooms.get(roomCode);
     if (!room || room.phase !== 'ROUND_INTRO' || !room.round) {
       return { ok: false, error: '現在は開始できません。' };
     }
     const actor = this.getActorPlayer(room, socketId);
-    if (!this.isHost(room, socketId) && actor?.id !== room.round.challengerId) {
-      return { ok: false, error: '挑戦者またはホストが進められます。' };
+    if (!this.isMonitorHost(room, socketId) && actor?.id !== room.round.challengerId) {
+      return { ok: false, error: '挑戦者またはGMホストが進められます。' };
     }
 
     room.phase = 'THEME1_CHALLENGER';
@@ -505,8 +509,8 @@ export class GameManager {
     }
 
     const actor = this.getActorPlayer(room, socketId);
-    if (!this.isHost(room, socketId) && actor?.id !== room.round.challengerId) {
-      return { ok: false, error: '挑戦者またはホストのみテーマを引き直せます。' };
+    if (!this.isMonitorHost(room, socketId) && actor?.id !== room.round.challengerId) {
+      return { ok: false, error: '挑戦者またはGMホストのみテーマを引き直せます。' };
     }
 
     const slotObj = room.phase === 'THEME1_CHALLENGER' ? room.round.theme1 : room.round.theme2;
@@ -529,7 +533,7 @@ export class GameManager {
     }
 
     const actor = this.getActorPlayer(room, socketId);
-    if (!this.isHost(room, socketId) && actor?.id !== room.round.challengerId) {
+    if (!this.isMonitorHost(room, socketId) && actor?.id !== room.round.challengerId) {
       return { ok: false, error: '挑戦者のみ入力できます。' };
     }
 
@@ -571,7 +575,7 @@ export class GameManager {
     }
 
     const actor = this.getActorPlayer(room, socketId);
-    if (!this.isHost(room, socketId) && actor?.id !== room.round.balancerId) {
+    if (!this.isMonitorHost(room, socketId) && actor?.id !== room.round.balancerId) {
       return { ok: false, error: '調整師のみ入力できます。' };
     }
 
@@ -680,8 +684,8 @@ export class GameManager {
       return { ok: false, error: 'カードのオープン演出中です。' };
     }
     const actor = this.getActorPlayer(room, socketId);
-    if (!this.isHost(room, socketId) && actor?.id !== room.round.challengerId) {
-      return { ok: false, error: '挑戦者またはホストのみカードを選択できます。' };
+    if (!this.isMonitorHost(room, socketId) && actor?.id !== room.round.challengerId) {
+      return { ok: false, error: '挑戦者またはGMホストのみ選択できます。' };
     }
     if (!room.round.streakActive) {
       return { ok: false, error: '連続推理は終了しています。' };
@@ -718,8 +722,8 @@ export class GameManager {
       return { ok: false, error: 'すでにカードをめくっています。' };
     }
     const actor = this.getActorPlayer(room, socketId);
-    if (!this.isHost(room, socketId) && actor?.id !== room.round.challengerId) {
-      return { ok: false, error: '挑戦者またはホストのみ宣言してめくれます。' };
+    if (!this.isMonitorHost(room, socketId) && actor?.id !== room.round.challengerId) {
+      return { ok: false, error: '挑戦者またはGMホストのみ宣言してめくれます。' };
     }
     if (!room.round.streakActive) {
       return { ok: false, error: '連続推理はすでに終了しています。' };
@@ -871,11 +875,11 @@ export class GameManager {
     }
     const actor = this.getActorPlayer(room, socketId);
     const allowed =
-      this.isHost(room, socketId) ||
+      this.isMonitorHost(room, socketId) ||
       actor?.id === room.round.challengerId ||
       actor?.id === room.round.balancerId;
     if (!allowed) {
-      return { ok: false, error: '挑戦者・調整師・ホストのみ残りカードを開封できます。' };
+      return { ok: false, error: '挑戦者・調整師・GMホストのみ残りを開封できます。' };
     }
 
     const card = room.round.cards.find((c) => c.cardId === cardId);
@@ -914,14 +918,13 @@ export class GameManager {
     }
     const actor = this.getActorPlayer(room, socketId);
     const allowed =
-      this.isHost(room, socketId) ||
+      this.isMonitorHost(room, socketId) ||
       actor?.id === room.round.challengerId ||
       actor?.id === room.round.balancerId;
     if (!allowed) {
-      return { ok: false, error: '挑戦者・調整師・ホストのみ調整師の審判へ進められます。' };
+      return { ok: false, error: '挑戦者・調整師・GMホストのみ調整師の審判へ進められます。' };
     }
 
-    let revealedAny = false;
     for (const card of room.round.cards) {
       if (!card.revealed) {
         room.round.revealCounter += 1;
@@ -929,13 +932,9 @@ export class GameManager {
         card.revealOrder = room.round.revealCounter;
         card.openedDuringStreak = false;
         room.round.lastRevealedCardId = card.cardId;
-        revealedAny = true;
       }
     }
     room.round.selectedCardId = null;
-    if (revealedAny) {
-      this.callbacks.onSoundCue(roomCode, 'reveal_remaining');
-    }
     this.finalizeBalancerVerdict(room);
     return { ok: true };
   }

@@ -215,3 +215,104 @@ test('normalizeRoomCode handles full-width Japanese IME input and joinRoom is id
 
   gm.destroy();
 });
+
+test('hostRole player cannot hijack other roles turns, while hostRole monitor can assist', () => {
+  const { gm } = createTestHarness(0);
+
+  // 1. 4-player room with hostRole === 'player' (s1 is Host)
+  const created = gm.createRoom('s1', 'HostP1', 'player', { cycles: 1, balancerPoints: 3 }, 'ROLE');
+  const code = created.roomCode;
+  const p2 = gm.joinRoom('s2', code, 'P2');
+  const p3 = gm.joinRoom('s3', code, 'P3');
+  const p4 = gm.joinRoom('s4', code, 'P4');
+  assert.ok(p2.ok && p3.ok && p4.ok);
+
+  assert.equal(gm.startGame('s1', code).ok, true);
+
+  // Round 1: s1 Challenger, s2 Balancer, s3 & s4 Responders
+  assert.equal(gm.proceedFromIntro('s1', code).ok, true);
+  assert.equal(gm.submitChallengerChoice('s1', code, 'T1', 'A1').ok, true);
+  assert.equal(gm.getPublicState(code)!.phase, 'THEME1_BALANCER');
+
+  // Host (Challenger) MUST NOT hijack Balancer's turn and prematurely start answering
+  assert.equal(gm.submitBalancerChoice('s1', code, '横取りB').ok, false);
+  assert.equal(gm.getPublicState(code)!.phase, 'THEME1_BALANCER');
+
+  // Finish Round 1 legitimately
+  assert.equal(gm.submitBalancerChoice('s2', code, 'B1').ok, true);
+  assert.equal(gm.submitAnswer('s3', code, 'A').ok, true);
+  assert.equal(gm.submitAnswer('s4', code, 'B').ok, true);
+  assert.equal(gm.submitChallengerChoice('s1', code, 'T2', 'A2').ok, true);
+  assert.equal(gm.submitBalancerChoice('s1', code, '横取りB2').ok, false);
+  assert.equal(gm.submitBalancerChoice('s2', code, 'B2').ok, true);
+  assert.equal(gm.submitAnswer('s3', code, 'A').ok, true);
+  assert.equal(gm.submitAnswer('s4', code, 'B').ok, true);
+  assert.equal(gm.declareAndFlipCard('s1', code, `t1:${p3.playerId}`, 'B').ok, true); // miss
+  assert.equal(gm.revealAllRemainingCards('s1', code).ok, true);
+  assert.equal(gm.getPublicState(code)!.phase, 'ROUND_RESULT');
+
+  // Room-level host control nextRound still works for player-host
+  assert.equal(gm.nextRound('s1', code).ok, true);
+  assert.equal(gm.getPublicState(code)!.phase, 'ROUND_INTRO');
+
+  // Round 2: s2 Challenger, s3 Balancer, s1 & s4 Responders
+  assert.equal(gm.proceedFromIntro('s1', code).ok, false);
+  assert.equal(gm.proceedFromIntro('s2', code).ok, true);
+
+  assert.equal(gm.rerollTheme('s1', code).ok, false);
+  assert.equal(gm.submitChallengerChoice('s1', code, 'T3', 'A3').ok, false);
+  assert.equal(gm.submitChallengerChoice('s2', code, 'T3', 'A3').ok, true);
+
+  assert.equal(gm.submitBalancerChoice('s1', code, 'B3').ok, false);
+  assert.equal(gm.submitBalancerChoice('s3', code, 'B3').ok, true);
+
+  // s1 IS a responder in Round 2 -> CAN answer!
+  assert.equal(gm.submitAnswer('s1', code, 'A').ok, true);
+  assert.equal(gm.submitAnswer('s4', code, 'B').ok, true);
+
+  assert.equal(gm.submitChallengerChoice('s2', code, 'T4', 'A4').ok, true);
+  assert.equal(gm.submitBalancerChoice('s3', code, 'B4').ok, true);
+  assert.equal(gm.submitAnswer('s1', code, 'A').ok, true);
+  assert.equal(gm.submitAnswer('s4', code, 'B').ok, true);
+
+  assert.equal(gm.getPublicState(code)!.phase, 'REVEAL');
+  const cardForHost = `t1:${created.playerId}`;
+  assert.equal(gm.selectCard('s1', code, cardForHost).ok, false);
+  assert.equal(gm.declareAndFlipCard('s1', code, cardForHost, 'A').ok, false);
+
+  // Challenger s2 misses -> CHALLENGER_VERDICT
+  assert.equal(gm.declareAndFlipCard('s2', code, cardForHost, 'B').ok, true);
+  assert.equal(gm.getPublicState(code)!.phase, 'CHALLENGER_VERDICT');
+  assert.equal(gm.revealSingleRemainingCard('s1', code, `t2:${p4.playerId}`).ok, false);
+  assert.equal(gm.revealAllRemainingCards('s1', code).ok, false);
+
+  // Challenger s2 or Balancer s3 can advance Act 1 -> Act 2
+  assert.equal(gm.revealAllRemainingCards('s3', code).ok, true);
+  assert.equal(gm.getPublicState(code)!.phase, 'ROUND_RESULT');
+  assert.equal(gm.nextRound('s1', code).ok, true);
+
+  // 2. 3-player room with hostRole === 'monitor' (host-gm CAN assist!)
+  const mon = gm.createRoom('host-gm', 'GM', 'monitor', { cycles: 1, balancerPoints: 3 }, 'GMOK');
+  const mCode = mon.roomCode;
+  const mp1 = gm.joinRoom('ms1', mCode, 'M1');
+  const mp2 = gm.joinRoom('ms2', mCode, 'M2');
+  const mp3 = gm.joinRoom('ms3', mCode, 'M3');
+  assert.ok(mp1.ok && mp2.ok && mp3.ok);
+
+  assert.equal(gm.startGame('host-gm', mCode).ok, true);
+  assert.equal(gm.proceedFromIntro('host-gm', mCode).ok, true);
+  assert.equal(gm.submitChallengerChoice('ms1', mCode, 'MT1', 'MA1').ok, true);
+  assert.equal(gm.submitBalancerChoice('ms2', mCode, 'MB1').ok, true);
+  assert.equal(gm.submitAnswer('ms3', mCode, 'A').ok, true);
+  assert.equal(gm.submitChallengerChoice('ms1', mCode, 'MT2', 'MA2').ok, true);
+  assert.equal(gm.submitBalancerChoice('ms2', mCode, 'MB2').ok, true);
+  assert.equal(gm.submitAnswer('ms3', mCode, 'B').ok, true);
+
+  assert.equal(gm.selectCard('host-gm', mCode, `t1:${mp3.playerId}`).ok, true);
+  assert.equal(gm.declareAndFlipCard('host-gm', mCode, `t1:${mp3.playerId}`, 'B').ok, true); // miss
+  assert.equal(gm.revealAllRemainingCards('host-gm', mCode).ok, true);
+  assert.equal(gm.nextRound('host-gm', mCode).ok, true);
+
+  gm.destroy();
+});
+

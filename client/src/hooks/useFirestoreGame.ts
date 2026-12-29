@@ -147,6 +147,7 @@ export function useFirestoreGame(onSoundCue: (cue: SoundCue) => void) {
   const playerTokensRef = useRef<Map<string, { playerId: string; token: string }>>(new Map());
   const lastPublicJsonRef = useRef<string>('');
   const lastPrivateJsonRef = useRef<Map<string, string>>(new Map());
+  const lastPrivateUpdatedAtRef = useRef<Map<string, number>>(new Map());
   const soundCueSeqRef = useRef<number>(0);
   const latestSoundCueRef = useRef<FirestoreSoundCue | null>(null);
   const lastPlayedSoundIdRef = useRef<number>(-1);
@@ -187,6 +188,7 @@ export function useFirestoreGame(onSoundCue: (cue: SoundCue) => void) {
     playerTokensRef.current.clear();
     lastPublicJsonRef.current = '';
     lastPrivateJsonRef.current.clear();
+    lastPrivateUpdatedAtRef.current.clear();
     soundCueSeqRef.current = 0;
     latestSoundCueRef.current = null;
     lastPlayedSoundIdRef.current = -1;
@@ -213,12 +215,26 @@ export function useFirestoreGame(onSoundCue: (cue: SoundCue) => void) {
   const syncPrivateDoc = useCallback(
     (roomCode: string, targetUid: string, payload: Omit<FirestorePrivateDoc, 'uid' | 'updatedAt'>) => {
       const privRef = doc(db, ROOMS_COLLECTION, roomCode, 'private', targetUid);
+      const prevTs = lastPrivateUpdatedAtRef.current.get(targetUid) ?? 0;
+      const updatedAt = Math.max(Date.now(), prevTs + 1);
+      lastPrivateUpdatedAtRef.current.set(targetUid, updatedAt);
       const docData: FirestorePrivateDoc = stripUndefined({
         uid: targetUid,
         ...payload,
-        updatedAt: Date.now(),
+        updatedAt,
       });
-      return setDoc(privRef, docData).catch(() => {});
+      return setDoc(privRef, docData).catch((err) => {
+        const code = (err as { code?: string })?.code ?? '';
+        console.error('[useFirestoreGame] syncPrivateDoc failed:', err);
+        if (code === 'permission-denied') {
+          setError(
+            formatFirestoreError(
+              err,
+              'プレイヤー情報の同期に失敗しました。通信環境を確認してください。'
+            )
+          );
+        }
+      });
     },
     []
   );
@@ -276,21 +292,31 @@ export function useFirestoreGame(onSoundCue: (cue: SoundCue) => void) {
 
             if (!isInitialized) return;
 
-            pushRoomStateToFirestore(state).catch(() => {});
+            pushRoomStateToFirestore(state).catch((err) => {
+              lastPublicJsonRef.current = '';
+              console.error('[useFirestoreGame] pushRoomStateToFirestore failed:', err);
+              setError(
+                formatFirestoreError(
+                  err,
+                  'ルーム状態の同期に失敗しました。通信環境を確認してください。'
+                )
+              );
+            });
 
-            // Sync personal states only for remote players whose private state changed
+            // Sync personal states only for registered remote players whose private state changed
             for (const { playerId, socketId: playerUid } of gm.getRoomPlayerSockets(code)) {
               if (playerUid === HOST_LOCAL_ID) continue;
+              const meta = playerTokensRef.current.get(playerUid);
+              if (!meta) continue;
               const p = gm.getPersonalState(code, playerId);
               if (!p) continue;
               const privJson = JSON.stringify(p);
               if (lastPrivateJsonRef.current.get(playerUid) === privJson) continue;
               lastPrivateJsonRef.current.set(playerUid, privJson);
 
-              const meta = playerTokensRef.current.get(playerUid);
               syncPrivateDoc(code, playerUid, {
                 playerId,
-                token: meta?.token ?? null,
+                token: meta.token,
                 personal: p,
                 joinError: null,
                 actionError: null,
@@ -298,15 +324,10 @@ export function useFirestoreGame(onSoundCue: (cue: SoundCue) => void) {
               });
             }
           },
-          onSoundCue: (code, cue) => {
+          onSoundCue: (_code, cue) => {
             onSoundCueRef.current(cue);
             soundCueSeqRef.current += 1;
             latestSoundCueRef.current = { id: soundCueSeqRef.current, cue };
-            if (!isInitialized) return;
-            const state = gm.getPublicState(code);
-            if (state) {
-              pushRoomStateToFirestore(state, true).catch(() => {});
-            }
           },
         });
         gmRef.current = gm;
@@ -619,7 +640,11 @@ export function useFirestoreGame(onSoundCue: (cue: SoundCue) => void) {
 
         // Player mode: subscribe to own private/{uid} doc and send join action
         setStatusMessage('ホストへ参加リクエスト送信中…');
-        const joinSubmittedAt = Date.now();
+        const privRef = doc(db, ROOMS_COLLECTION, roomCode, 'private', uid);
+        const existingPrivSnap = await getDoc(privRef).catch(() => null);
+        const prevPrivateUpdatedAt = existingPrivSnap?.exists()
+          ? Number((existingPrivSnap.data() as Partial<FirestorePrivateDoc>).updatedAt ?? 0)
+          : 0;
         return await new Promise<boolean>((resolve) => {
           let settled = false;
           const finish = (ok: boolean, errMsg?: string) => {
@@ -653,12 +678,15 @@ export function useFirestoreGame(onSoundCue: (cue: SoundCue) => void) {
             );
           }, 12000);
 
-          const privRef = doc(db, ROOMS_COLLECTION, roomCode, 'private', uid);
           unsubPrivateRef.current = onSnapshot(
             privRef,
             (privSnap) => {
               if (manualLeaveRef.current || !privSnap.exists()) return;
               const data = privSnap.data() as FirestorePrivateDoc;
+
+              if (!settled && prevPrivateUpdatedAt > 0 && data.updatedAt === prevPrivateUpdatedAt) {
+                return;
+              }
 
               if (data.kicked) {
                 manualLeaveRef.current = true;
@@ -679,8 +707,7 @@ export function useFirestoreGame(onSoundCue: (cue: SoundCue) => void) {
                 return;
               }
 
-              // Ignore stale join errors from before this attempt
-              if (data.joinError && data.updatedAt >= joinSubmittedAt - 1000) {
+              if (data.joinError) {
                 finish(false, data.joinError);
                 return;
               }
@@ -815,6 +842,7 @@ export function useFirestoreGame(onSoundCue: (cue: SoundCue) => void) {
     ) => {
       const cur = sessionRef.current;
       if (!cur) return;
+      setError(null);
       if (cur.isHost && gmRef.current) {
         const res = hostFn(gmRef.current, cur.roomCode);
         if (!res.ok && res.error) {
