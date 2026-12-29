@@ -1,0 +1,337 @@
+import { GameManager } from '../../server/gameManager';
+import { PersonalState, PublicRoomState } from '../../shared/types';
+import { SessionInfo } from './hooks/usePeerGame';
+
+export type PreviewScene =
+  | 'gm_reveal'
+  | 'gm_miss'
+  | 'gm_perfect'
+  | 'gm_balanced'
+  | 'gm_fail'
+  | 'gm_overweight_a'
+  | 'gm_overweight_b'
+  | 'player_write'
+  | 'player_answer'
+  | 'player_challenger';
+
+export function buildDevPreview(scene: PreviewScene): {
+  session: SessionInfo;
+  roomState: PublicRoomState;
+  personal: PersonalState | null;
+} {
+  const gm = new GameManager(
+    { onRoomUpdate: () => {}, onSoundCue: () => {} },
+    { revealSuspenseMs: 0 }
+  );
+
+  gm.createRoom('host-gm', 'GM', 'monitor', { cycles: 1, balancerPoints: 3 }, 'DEMO');
+  const p1 = gm.joinRoom('s1', 'DEMO', 'アリス');
+  const p2 = gm.joinRoom('s2', 'DEMO', 'ボブ');
+  const p3 = gm.joinRoom('s3', 'DEMO', 'チャーリー');
+  const p4 = gm.joinRoom('s4', 'DEMO', 'デイブ');
+  const p5 = gm.joinRoom('s5', 'DEMO', 'エヴァ');
+
+  gm.startGame('host-gm', 'DEMO');
+  gm.proceedFromIntro('s1', 'DEMO');
+
+  const monitorSession: SessionInfo = {
+    roomCode: 'DEMO',
+    role: 'monitor',
+    playerId: null,
+    playerName: 'ゲームマスター',
+    token: 'demo',
+    isHost: true,
+  };
+
+  if (scene === 'gm_overweight_a') {
+    const p3Id = p3.ok ? p3.playerId : '';
+    const p4Id = p4.ok ? p4.playerId : '';
+    const p5Id = p5.ok ? p5.playerId : '';
+
+    gm.submitChallengerChoice('s1', 'DEMO', '好きな色', '黒');
+    gm.submitBalancerChoice('s2', 'DEMO', '黄土色');
+    gm.submitAnswer('s3', 'DEMO', 'A');
+    gm.submitAnswer('s4', 'DEMO', 'A');
+    gm.submitAnswer('s5', 'DEMO', 'A');
+
+    gm.submitChallengerChoice('s1', 'DEMO', '休みができたら何がしたい？', '温泉旅行');
+    gm.submitBalancerChoice('s2', 'DEMO', '確定申告');
+    gm.submitAnswer('s3', 'DEMO', 'A');
+    gm.submitAnswer('s4', 'DEMO', 'A');
+    gm.submitAnswer('s5', 'DEMO', 'A');
+
+    // Challenger nails all 6 A's (+6pt) -> Act 2 A-Overweight slams scale & drops 6 -> 5 pt (-1 PT)!
+    gm.declareAndFlipCard('s1', 'DEMO', `t1:${p3Id}`, 'A');
+    gm.declareAndFlipCard('s1', 'DEMO', `t1:${p4Id}`, 'A');
+    gm.declareAndFlipCard('s1', 'DEMO', `t1:${p5Id}`, 'A');
+    gm.declareAndFlipCard('s1', 'DEMO', `t2:${p3Id}`, 'A');
+    gm.declareAndFlipCard('s1', 'DEMO', `t2:${p4Id}`, 'A');
+    gm.declareAndFlipCard('s1', 'DEMO', `t2:${p5Id}`, 'A');
+    gm.revealAllRemainingCards('s1', 'DEMO');
+
+    const roomState = gm.getPublicState('DEMO')!;
+    gm.destroy();
+    return { session: monitorSession, roomState, personal: null };
+  }
+
+  if (scene === 'gm_overweight_b') {
+    const socketById = new Map<string, string>();
+    if (p1.ok) socketById.set(p1.playerId, 's1');
+    if (p2.ok) socketById.set(p2.playerId, 's2');
+    if (p3.ok) socketById.set(p3.playerId, 's3');
+    if (p4.ok) socketById.set(p4.playerId, 's4');
+    if (p5.ok) socketById.set(p5.playerId, 's5');
+
+    // Round 1: Alice earns 3pt as Challenger so later when she's Balancer in Round 5 she drops 3 -> 2 pt
+    const p3Id = p3.ok ? p3.playerId : '';
+    const p4Id = p4.ok ? p4.playerId : '';
+    const p5Id = p5.ok ? p5.playerId : '';
+    gm.submitChallengerChoice('s1', 'DEMO', '好きな色', '黒');
+    gm.submitBalancerChoice('s2', 'DEMO', '青');
+    gm.submitAnswer('s3', 'DEMO', 'A');
+    gm.submitAnswer('s4', 'DEMO', 'A');
+    gm.submitAnswer('s5', 'DEMO', 'B');
+    gm.submitChallengerChoice('s1', 'DEMO', '休みができたら？', '旅行');
+    gm.submitBalancerChoice('s2', 'DEMO', '爆睡');
+    gm.submitAnswer('s3', 'DEMO', 'A');
+    gm.submitAnswer('s4', 'DEMO', 'B');
+    gm.submitAnswer('s5', 'DEMO', 'B');
+    gm.declareAndFlipCard('s1', 'DEMO', `t1:${p3Id}`, 'A');
+    gm.declareAndFlipCard('s1', 'DEMO', `t1:${p4Id}`, 'A');
+    gm.declareAndFlipCard('s1', 'DEMO', `t1:${p5Id}`, 'B');
+    gm.declareAndFlipCard('s1', 'DEMO', `t2:${p4Id}`, 'A'); // miss -> +3pt for Alice
+    gm.revealAllRemainingCards('s1', 'DEMO');
+    gm.nextRound('host-gm', 'DEMO');
+
+    // Fast-forward Rounds 2..4 so Round 5 has Eva (Challenger) & Alice (Balancer with 3pt)
+    for (let r = 2; r <= 4; r++) {
+      gm.proceedFromIntro('host-gm', 'DEMO');
+      const st = gm.getPublicState('DEMO')!;
+      const rd = st.round!;
+      const cSock = socketById.get(rd.challengerId)!;
+      const bSock = socketById.get(rd.balancerId)!;
+      const rSocks = rd.responderIds.map((id) => socketById.get(id)!);
+      gm.submitChallengerChoice(cSock, 'DEMO', `お題${r}-1`, '案A');
+      gm.submitBalancerChoice(bSock, 'DEMO', '案B');
+      gm.submitAnswer(rSocks[0], 'DEMO', 'A');
+      gm.submitAnswer(rSocks[1], 'DEMO', 'B');
+      gm.submitAnswer(rSocks[2], 'DEMO', 'A');
+      gm.submitChallengerChoice(cSock, 'DEMO', `お題${r}-2`, '案C');
+      gm.submitBalancerChoice(bSock, 'DEMO', '案D');
+      gm.submitAnswer(rSocks[0], 'DEMO', 'B');
+      gm.submitAnswer(rSocks[1], 'DEMO', 'A');
+      gm.submitAnswer(rSocks[2], 'DEMO', 'B');
+      // Miss on first card (actual A, guess B) -> 0pt & proceed
+      gm.declareAndFlipCard(cSock, 'DEMO', `t1:${rd.responderIds[0]}`, 'B');
+      gm.revealAllRemainingCards('host-gm', 'DEMO');
+      gm.nextRound('host-gm', 'DEMO');
+    }
+
+    // Round 5: Eva (Challenger) vs Alice (Balancer, 3pt) -> ALL 6 cards are B!
+    gm.proceedFromIntro('host-gm', 'DEMO');
+    const st5 = gm.getPublicState('DEMO')!;
+    const rd5 = st5.round!;
+    const cSock5 = socketById.get(rd5.challengerId)!;
+    const bSock5 = socketById.get(rd5.balancerId)!;
+    const rSocks5 = rd5.responderIds.map((id) => socketById.get(id)!);
+
+    gm.submitChallengerChoice(cSock5, 'DEMO', '朝ごはんといえば', 'シリアル');
+    gm.submitBalancerChoice(bSock5, 'DEMO', '白米');
+    for (const rs of rSocks5) gm.submitAnswer(rs, 'DEMO', 'B');
+
+    gm.submitChallengerChoice(cSock5, 'DEMO', '嬉しいプレゼント', '観葉植物');
+    gm.submitBalancerChoice(bSock5, 'DEMO', '現金');
+    for (const rs of rSocks5) gm.submitAnswer(rs, 'DEMO', 'B');
+
+    // Challenger gets 2 right then misses 1 -> Act 2 B-Overweight slams scale & drops Alice 3 -> 2 pt (-1 PT)!
+    gm.declareAndFlipCard(cSock5, 'DEMO', `t1:${rd5.responderIds[0]}`, 'B');
+    gm.declareAndFlipCard(cSock5, 'DEMO', `t1:${rd5.responderIds[1]}`, 'B');
+    gm.declareAndFlipCard(cSock5, 'DEMO', `t2:${rd5.responderIds[0]}`, 'A'); // miss
+    gm.revealAllRemainingCards('host-gm', 'DEMO');
+
+    const roomState = gm.getPublicState('DEMO')!;
+    gm.destroy();
+    return { session: monitorSession, roomState, personal: null };
+  }
+
+  if (scene === 'player_write') {
+    const playerId = p1.ok ? p1.playerId : null;
+    const roomState = gm.getPublicState('DEMO')!;
+    const personal = playerId ? gm.getPersonalState('DEMO', playerId) : null;
+    gm.destroy();
+    return {
+      session: {
+        roomCode: 'DEMO',
+        role: 'player',
+        playerId,
+        playerName: 'アリス',
+        token: 'demo',
+        isHost: false,
+      },
+      roomState,
+      personal,
+    };
+  }
+
+  gm.submitChallengerChoice('s1', 'DEMO', '好きな色', '黒');
+  gm.submitBalancerChoice('s2', 'DEMO', '青');
+
+  if (scene === 'player_answer') {
+    gm.submitAnswer('s4', 'DEMO', 'A');
+    gm.submitAnswer('s5', 'DEMO', 'B');
+    const playerId = p3.ok ? p3.playerId : null;
+    const roomState = gm.getPublicState('DEMO')!;
+    const personal = playerId ? gm.getPersonalState('DEMO', playerId) : null;
+    gm.destroy();
+    return {
+      session: {
+        roomCode: 'DEMO',
+        role: 'player',
+        playerId,
+        playerName: 'チャーリー',
+        token: 'demo',
+        isHost: false,
+      },
+      roomState,
+      personal,
+    };
+  }
+
+  // Theme 1: A, A, B
+  gm.submitAnswer('s3', 'DEMO', 'A');
+  gm.submitAnswer('s4', 'DEMO', 'A');
+  gm.submitAnswer('s5', 'DEMO', 'B');
+
+  gm.submitChallengerChoice('s1', 'DEMO', '休みができたら何がしたい？', '旅行');
+  gm.submitBalancerChoice('s2', 'DEMO', '爆睡');
+
+  // For gm_fail: Theme 2 = A, A, B => Total 4A : 2B (unbalanced!)
+  // For all other scenes: Theme 2 = A, B, B => Total 3A : 3B (50/50!)
+  gm.submitAnswer('s3', 'DEMO', 'A');
+  gm.submitAnswer('s4', 'DEMO', scene === 'gm_fail' ? 'A' : 'B');
+  gm.submitAnswer('s5', 'DEMO', 'B');
+
+  const p3Id = p3.ok ? p3.playerId : '';
+  const p4Id = p4.ok ? p4.playerId : '';
+  const p5Id = p5.ok ? p5.playerId : '';
+
+  gm.declareAndFlipCard('s1', 'DEMO', `t1:${p3Id}`, 'A');
+  gm.declareAndFlipCard('s1', 'DEMO', `t1:${p5Id}`, 'B');
+  gm.declareAndFlipCard('s1', 'DEMO', `t1:${p4Id}`, 'A');
+
+  if (scene === 'gm_reveal') {
+    gm.selectCard('s1', 'DEMO', `t2:${p4Id}`);
+    const roomState = gm.getPublicState('DEMO')!;
+    gm.destroy();
+    return {
+      session: {
+        roomCode: 'DEMO',
+        role: 'monitor',
+        playerId: null,
+        playerName: 'ゲームマスター',
+        token: 'demo',
+        isHost: true,
+      },
+      roomState,
+      personal: null,
+    };
+  }
+
+  if (scene === 'player_challenger') {
+    gm.selectCard('s1', 'DEMO', `t2:${p4Id}`);
+    const playerId = p1.ok ? p1.playerId : null;
+    const roomState = gm.getPublicState('DEMO')!;
+    const personal = playerId ? gm.getPersonalState('DEMO', playerId) : null;
+    gm.destroy();
+    return {
+      session: {
+        roomCode: 'DEMO',
+        role: 'player',
+        playerId,
+        playerName: 'アリス',
+        token: 'demo',
+        isHost: false,
+      },
+      roomState,
+      personal,
+    };
+  }
+
+  if (scene === 'gm_perfect') {
+    // Challenger nails all 6 cards -> Act 1 PERFECT!!
+    gm.declareAndFlipCard('s1', 'DEMO', `t2:${p3Id}`, 'A');
+    gm.declareAndFlipCard('s1', 'DEMO', `t2:${p4Id}`, 'B');
+    gm.declareAndFlipCard('s1', 'DEMO', `t2:${p5Id}`, 'B');
+    const roomState = gm.getPublicState('DEMO')!;
+    gm.destroy();
+    return {
+      session: {
+        roomCode: 'DEMO',
+        role: 'monitor',
+        playerId: null,
+        playerName: 'ゲームマスター',
+        token: 'demo',
+        isHost: true,
+      },
+      roomState,
+      personal: null,
+    };
+  }
+
+  if (scene === 'gm_miss') {
+    // Challenger misses 4th card -> Act 1 MISS!!
+    gm.declareAndFlipCard('s1', 'DEMO', `t2:${p4Id}`, 'A'); // actual B -> MISS!
+    const roomState = gm.getPublicState('DEMO')!;
+    gm.destroy();
+    return {
+      session: {
+        roomCode: 'DEMO',
+        role: 'monitor',
+        playerId: null,
+        playerName: 'ゲームマスター',
+        token: 'demo',
+        isHost: true,
+      },
+      roomState,
+      personal: null,
+    };
+  }
+
+  if (scene === 'gm_fail') {
+    // Miss on 4th card (actual A, guess B) -> Act 2 Balancer FAIL (4A : 2B)
+    gm.declareAndFlipCard('s1', 'DEMO', `t2:${p4Id}`, 'B');
+    gm.revealAllRemainingCards('s1', 'DEMO');
+    const roomState = gm.getPublicState('DEMO')!;
+    gm.destroy();
+    return {
+      session: {
+        roomCode: 'DEMO',
+        role: 'monitor',
+        playerId: null,
+        playerName: 'ゲームマスター',
+        token: 'demo',
+        isHost: true,
+      },
+      roomState,
+      personal: null,
+    };
+  }
+
+  // gm_balanced: Act 2 Balancer 50:50 SUCCESS!
+  gm.declareAndFlipCard('s1', 'DEMO', `t2:${p4Id}`, 'A');
+  gm.revealAllRemainingCards('s1', 'DEMO');
+  const roomState = gm.getPublicState('DEMO')!;
+  gm.destroy();
+  return {
+    session: {
+      roomCode: 'DEMO',
+      role: 'monitor',
+      playerId: null,
+      playerName: 'ゲームマスター',
+      token: 'demo',
+      isHost: true,
+    },
+    roomState,
+    personal: null,
+  };
+}

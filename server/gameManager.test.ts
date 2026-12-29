@@ -1,0 +1,188 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { GameManager } from './gameManager';
+import { SoundCue } from '../shared/types';
+
+function createTestHarness(revealSuspenseMs = 0) {
+  const cues: SoundCue[] = [];
+  const gm = new GameManager(
+    {
+      onRoomUpdate: () => {},
+      onSoundCue: (_code, cue) => {
+        cues.push(cue);
+      },
+    },
+    { revealSuspenseMs }
+  );
+  return { gm, cues };
+}
+
+test('5-player 2-act climax: Challenger MISS locks score first -> then Balancer 50/50 verdict updates Balancer score', () => {
+  const { gm, cues } = createTestHarness(0);
+  const created = gm.createRoom('host-gm', 'GM', 'monitor', { cycles: 1, balancerPoints: 3 }, 'TEST');
+  const code = created.roomCode;
+
+  const p1 = gm.joinRoom('s1', code, 'アリス');
+  const p2 = gm.joinRoom('s2', code, 'ボブ');
+  const p3 = gm.joinRoom('s3', code, 'チャーリー');
+  const p4 = gm.joinRoom('s4', code, 'デイブ');
+  const p5 = gm.joinRoom('s5', code, 'エヴァ');
+  assert.ok(p1.ok && p2.ok && p3.ok && p4.ok && p5.ok);
+
+  assert.equal(gm.startGame('host-gm', code).ok, true);
+  assert.equal(gm.proceedFromIntro('s1', code).ok, true);
+  assert.equal(gm.submitChallengerChoice('s1', code, '好きな色', '黒').ok, true);
+  assert.equal(gm.submitBalancerChoice('s2', code, '青').ok, true);
+
+  // Responder 3 picks B first, then corrects to A before lock
+  assert.equal(gm.submitAnswer('s3', code, 'B').ok, true);
+  assert.equal(gm.submitAnswer('s3', code, 'A').ok, true);
+  assert.equal(gm.submitAnswer('s4', code, 'A').ok, true);
+  assert.equal(gm.submitAnswer('s5', code, 'B').ok, true);
+
+  assert.equal(gm.submitChallengerChoice('s1', code, '休みができたら？', '旅行').ok, true);
+  assert.equal(gm.submitBalancerChoice('s2', code, '爆睡').ok, true);
+  // Theme 2: A, B, B => Total 3A / 3B!
+  assert.equal(gm.submitAnswer('s3', code, 'A').ok, true);
+  assert.equal(gm.submitAnswer('s4', code, 'B').ok, true);
+  assert.equal(gm.submitAnswer('s5', code, 'B').ok, true);
+
+  const c1 = `t1:${p3.playerId}`; // A
+  const c2 = `t1:${p5.playerId}`; // B
+  const c3 = `t2:${p4.playerId}`; // B (challenger guesses A -> MISS!)
+
+  assert.equal(gm.declareAndFlipCard('s1', code, c1, 'A').ok, true);
+  assert.equal(gm.declareAndFlipCard('s1', code, c2, 'B').ok, true);
+  assert.equal(gm.declareAndFlipCard('s1', code, c3, 'A').ok, true);
+
+  // ACT 1: CHALLENGER_VERDICT! Challenger's +2 score is ALREADY applied, Balancer is STILL 0!
+  let st = gm.getPublicState(code)!;
+  assert.equal(st.phase, 'CHALLENGER_VERDICT');
+  assert.equal(st.round!.challengerVerdict?.outcome, 'MISS');
+  assert.equal(st.round!.challengerVerdict?.scoreBefore, 0);
+  assert.equal(st.round!.challengerVerdict?.scoreAfter, 2);
+  assert.equal(st.players.find((p) => p.name === 'アリス')!.score, 2);
+  assert.equal(st.players.find((p) => p.name === 'ボブ')!.score, 0);
+  assert.equal(st.round!.balancerVerdict, null);
+
+  // ACT 2: Reveal remaining cards -> Balancer 50/50 verdict!
+  assert.equal(gm.revealAllRemainingCards('s1', code).ok, true);
+  const st2 = gm.getPublicState(code)!;
+  assert.equal(st2.phase, 'ROUND_RESULT');
+  assert.equal(st2.round!.balancerVerdict?.success, true);
+  assert.equal(st2.round!.balancerVerdict?.scoreBefore, 0);
+  assert.equal(st2.round!.balancerVerdict?.scoreAfter, 3);
+  assert.equal(st2.players.find((p) => p.name === 'ボブ')!.score, 3);
+  assert.ok(cues.includes('scale_balanced'));
+});
+
+test('Perfect sweep pauses on CHALLENGER_VERDICT (PERFECT!) before Balancer verdict, and overweight penalties apply in Act 2', () => {
+  const { gm, cues } = createTestHarness(0);
+  const created = gm.createRoom('s1', 'P1', 'player', { cycles: 1, balancerPoints: 3 }, 'OVER');
+  const code = created.roomCode;
+  const j2 = gm.joinRoom('s2', code, 'P2');
+  const j3 = gm.joinRoom('s3', code, 'P3');
+  assert.ok(j2.ok && j3.ok);
+
+  assert.equal(gm.startGame('s1', code).ok, true);
+
+  // Round 1: All-A (2A / 0B), P1 gets PERFECT SWEEP!
+  assert.equal(gm.proceedFromIntro('s1', code).ok, true);
+  assert.equal(gm.submitChallengerChoice('s1', code, 'T1', '超人気A').ok, true);
+  assert.equal(gm.submitBalancerChoice('s2', code, '微妙B').ok, true);
+  assert.equal(gm.submitAnswer('s3', code, 'A').ok, true);
+  assert.equal(gm.submitChallengerChoice('s1', code, 'T2', '超人気A2').ok, true);
+  assert.equal(gm.submitBalancerChoice('s2', code, '微妙B2').ok, true);
+  assert.equal(gm.submitAnswer('s3', code, 'A').ok, true);
+
+  assert.equal(gm.declareAndFlipCard('s1', code, `t1:${j3.playerId}`, 'A').ok, true);
+  assert.equal(gm.declareAndFlipCard('s1', code, `t2:${j3.playerId}`, 'A').ok, true);
+
+  // ACT 1: Pauses on CHALLENGER_VERDICT with outcome PERFECT and +2 score!
+  let st = gm.getPublicState(code)!;
+  assert.equal(st.phase, 'CHALLENGER_VERDICT');
+  assert.equal(st.round!.challengerVerdict?.outcome, 'PERFECT');
+  assert.equal(st.round!.challengerVerdict?.scoreAfter, 2);
+  assert.equal(st.players.find((p) => p.name === 'P1')!.score, 2);
+  assert.ok(cues.includes('challenger_perfect'));
+
+  // ACT 2: Proceed to Balancer verdict -> All-A overweight penalty docks P1 -1 (2 -> 1)!
+  assert.equal(gm.revealAllRemainingCards('s1', code).ok, true);
+  st = gm.getPublicState(code)!;
+  assert.equal(st.phase, 'ROUND_RESULT');
+  assert.equal(st.round!.overweightPenaltyTarget, 'CHALLENGER');
+  assert.equal(st.round!.balancerVerdict?.challengerPenaltyDelta, -1);
+  assert.equal(st.players.find((p) => p.name === 'P1')!.score, 1);
+  assert.ok(cues.includes('overweight_crash'));
+
+  // Round 2: 1A / 1B so P3 Balancer earns +3pt
+  assert.equal(gm.nextRound('s1', code).ok, true);
+  assert.equal(gm.proceedFromIntro('s2', code).ok, true);
+  assert.equal(gm.submitChallengerChoice('s2', code, 'T3', 'A3').ok, true);
+  assert.equal(gm.submitBalancerChoice('s3', code, 'B3').ok, true);
+  assert.equal(gm.submitAnswer('s1', code, 'A').ok, true);
+  assert.equal(gm.submitChallengerChoice('s2', code, 'T4', 'A4').ok, true);
+  assert.equal(gm.submitBalancerChoice('s3', code, 'B4').ok, true);
+  assert.equal(gm.submitAnswer('s1', code, 'B').ok, true);
+  assert.equal(gm.declareAndFlipCard('s2', code, `t1:${created.playerId}`, 'A').ok, true);
+  assert.equal(gm.declareAndFlipCard('s2', code, `t2:${created.playerId}`, 'B').ok, true);
+  assert.equal(gm.revealAllRemainingCards('s2', code).ok, true);
+  assert.equal(gm.getPublicState(code)!.players.find((p) => p.name === 'P3')!.score, 3);
+
+  // Round 3: All-B (0A / 2B) -> P1 Balancer (currently 1pt) penalized -1 -> 0pt!
+  assert.equal(gm.nextRound('s1', code).ok, true);
+  assert.equal(gm.proceedFromIntro('s3', code).ok, true);
+  assert.equal(gm.submitChallengerChoice('s3', code, 'T5', 'A5').ok, true);
+  assert.equal(gm.submitBalancerChoice('s1', code, '最強B5').ok, true);
+  assert.equal(gm.submitAnswer('s2', code, 'B').ok, true);
+  assert.equal(gm.submitChallengerChoice('s3', code, 'T6', 'A6').ok, true);
+  assert.equal(gm.submitBalancerChoice('s1', code, '最強B6').ok, true);
+  assert.equal(gm.submitAnswer('s2', code, 'B').ok, true);
+  assert.equal(gm.declareAndFlipCard('s3', code, `t1:${j2.playerId}`, 'B').ok, true);
+  assert.equal(gm.declareAndFlipCard('s3', code, `t2:${j2.playerId}`, 'B').ok, true);
+  assert.equal(gm.revealAllRemainingCards('s3', code).ok, true);
+
+  st = gm.getPublicState(code)!;
+  assert.equal(st.phase, 'ROUND_RESULT');
+  assert.equal(st.round!.overweightPenaltyTarget, 'BALANCER');
+  assert.equal(st.round!.balancerVerdict?.scoreBefore, 1);
+  assert.equal(st.round!.balancerVerdict?.scoreAfter, 0);
+  assert.equal(st.round!.balancerVerdict?.delta, -1);
+  assert.equal(st.players.find((p) => p.name === 'P1')!.score, 0);
+
+  gm.destroy();
+});
+
+test('Suspense pendingReveal blocks duplicate flips and resolves cleanly', () => {
+  const { gm, cues } = createTestHarness(1000);
+  const created = gm.createRoom('s1', 'P1', 'player', { cycles: 1, balancerPoints: 3 }, 'SUSP');
+  const code = created.roomCode;
+  const j2 = gm.joinRoom('s2', code, 'P2');
+  const j3 = gm.joinRoom('s3', code, 'P3');
+  assert.ok(j2.ok && j3.ok);
+
+  assert.equal(gm.startGame('s1', code).ok, true);
+  assert.equal(gm.proceedFromIntro('s1', code).ok, true);
+  assert.equal(gm.submitChallengerChoice('s1', code, 'T1', 'A1').ok, true);
+  assert.equal(gm.submitBalancerChoice('s2', code, 'B1').ok, true);
+  assert.equal(gm.submitAnswer('s3', code, 'A').ok, true);
+  assert.equal(gm.submitChallengerChoice('s1', code, 'T2', 'A2').ok, true);
+  assert.equal(gm.submitBalancerChoice('s2', code, 'B2').ok, true);
+  assert.equal(gm.submitAnswer('s3', code, 'B').ok, true);
+
+  const cardId = `t1:${j3.playerId}`;
+  assert.equal(gm.declareAndFlipCard('s1', code, cardId, 'A').ok, true);
+
+  let st = gm.getPublicState(code)!;
+  assert.ok(st.round!.pendingReveal);
+  assert.ok(cues.includes('reveal_drumroll'));
+  assert.equal(gm.declareAndFlipCard('s1', code, cardId, 'B').ok, false);
+
+  assert.equal(gm.flushPendingReveal(code), true);
+  st = gm.getPublicState(code)!;
+  assert.equal(st.round!.pendingReveal, null);
+  assert.equal(st.round!.cards.find((c) => c.cardId === cardId)!.revealed, true);
+  assert.equal(st.round!.streakCount, 1);
+
+  gm.destroy();
+});

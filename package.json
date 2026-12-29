@@ -1,0 +1,37 @@
+{
+  "name": "scale-balancer",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Scale-Balancer — 天秤の調整師と連続推理（スマホ＆ゲームマスター俯瞰モニター対応パーティーゲーム）",
+  "type": "module",
+  "engines": {
+    "node": ">=20.0.0"
+  },
+  "scripts": {
+    "dev": "vite client --host",
+    "dev:client": "vite client --host",
+    "build": "vite build client",
+    "build:client": "vite build client",
+    "preview": "vite preview client --host",
+    "typecheck": "tsc --noEmit",
+    "test": "tsx --test server/gameManager.test.ts"
+  },
+  "dependencies": {
+    "peerjs": "^1.5.5",
+    "qrcode": "^1.5.4",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "three": "^0.188.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "@types/qrcode": "^1.5.5",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@types/three": "^0.188.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vite": "^6.0.7"
+  }
+}
