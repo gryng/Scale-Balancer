@@ -3,6 +3,7 @@ import { PersonalState, PublicRoomState } from '../../shared/types';
 import { SessionInfo } from './hooks/useFirestoreGame';
 
 export type PreviewScene =
+  | 'lobby'
   | 'gm_intro'
   | 'gm_theme_answer'
   | 'gm_reveal'
@@ -15,8 +16,11 @@ export type PreviewScene =
   | 'player_intro'
   | 'player_wait'
   | 'player_write'
+  | 'player_balancer'
   | 'player_answer'
-  | 'player_challenger';
+  | 'player_challenger'
+  | 'player_verdict'
+  | 'results';
 
 export function buildDevPreview(scene: PreviewScene): {
   session: SessionInfo;
@@ -43,6 +47,24 @@ export function buildDevPreview(scene: PreviewScene): {
     token: 'demo',
     isHost: true,
   };
+
+  if (scene === 'lobby') {
+    const playerId = p1.ok ? p1.playerId : null;
+    const roomState = gm.getPublicState('DEMO')!;
+    gm.destroy();
+    return {
+      session: {
+        roomCode: 'DEMO',
+        role: 'player',
+        playerId,
+        playerName: 'アリス',
+        token: 'demo',
+        isHost: true,
+      },
+      roomState,
+      personal: null,
+    };
+  }
 
   gm.startGame('host-gm', 'DEMO');
 
@@ -225,6 +247,26 @@ export function buildDevPreview(scene: PreviewScene): {
   }
 
   gm.submitChallengerChoice('s1', 'DEMO', '好きな色', '黒');
+
+  if (scene === 'player_balancer') {
+    const playerId = p2.ok ? p2.playerId : null;
+    const roomState = gm.getPublicState('DEMO')!;
+    const personal = playerId ? gm.getPersonalState('DEMO', playerId) : null;
+    gm.destroy();
+    return {
+      session: {
+        roomCode: 'DEMO',
+        role: 'player',
+        playerId,
+        playerName: 'ボブ',
+        token: 'demo',
+        isHost: false,
+      },
+      roomState,
+      personal,
+    };
+  }
+
   gm.submitBalancerChoice('s2', 'DEMO', '青');
 
   if (scene === 'gm_theme_answer') {
@@ -368,6 +410,81 @@ export function buildDevPreview(scene: PreviewScene): {
         role: 'monitor',
         playerId: null,
         playerName: 'ゲームマスター',
+        token: 'demo',
+        isHost: true,
+      },
+      roomState,
+      personal: null,
+    };
+  }
+
+  if (scene === 'player_verdict') {
+    gm.declareAndFlipCard('s1', 'DEMO', `t2:${p4Id}`, 'A');
+    gm.revealAllRemainingCards('s1', 'DEMO');
+    const playerId = p2.ok ? p2.playerId : null;
+    const roomState = gm.getPublicState('DEMO')!;
+    const personal = playerId ? gm.getPersonalState('DEMO', playerId) : null;
+    gm.destroy();
+    return {
+      session: {
+        roomCode: 'DEMO',
+        role: 'player',
+        playerId,
+        playerName: 'ボブ',
+        token: 'demo',
+        isHost: false,
+      },
+      roomState,
+      personal,
+    };
+  }
+
+  if (scene === 'results') {
+    const socketById = new Map<string, string>();
+    if (p1.ok) socketById.set(p1.playerId, 's1');
+    if (p2.ok) socketById.set(p2.playerId, 's2');
+    if (p3.ok) socketById.set(p3.playerId, 's3');
+    if (p4.ok) socketById.set(p4.playerId, 's4');
+    if (p5.ok) socketById.set(p5.playerId, 's5');
+
+    // Finish Round 1
+    gm.declareAndFlipCard('s1', 'DEMO', `t2:${p4Id}`, 'A');
+    gm.revealAllRemainingCards('s1', 'DEMO');
+    gm.nextRound('host-gm', 'DEMO');
+
+    // Fast-forward Rounds 2..5
+    for (let r = 2; r <= 5; r++) {
+      gm.proceedFromIntro('host-gm', 'DEMO');
+      const st = gm.getPublicState('DEMO')!;
+      const rd = st.round!;
+      const cSock = socketById.get(rd.challengerId)!;
+      const bSock = socketById.get(rd.balancerId)!;
+      const rSocks = rd.responderIds.map((id) => socketById.get(id)!);
+      gm.submitChallengerChoice(cSock, 'DEMO', `お題${r}-1`, '案A');
+      gm.submitBalancerChoice(bSock, 'DEMO', '案B');
+      gm.submitAnswer(rSocks[0], 'DEMO', 'A');
+      gm.submitAnswer(rSocks[1], 'DEMO', 'B');
+      gm.submitAnswer(rSocks[2], 'DEMO', r % 2 === 0 ? 'A' : 'B');
+      gm.submitChallengerChoice(cSock, 'DEMO', `お題${r}-2`, '案C');
+      gm.submitBalancerChoice(bSock, 'DEMO', '案D');
+      gm.submitAnswer(rSocks[0], 'DEMO', 'B');
+      gm.submitAnswer(rSocks[1], 'DEMO', 'A');
+      gm.submitAnswer(rSocks[2], 'DEMO', r % 2 === 0 ? 'B' : 'A');
+      gm.declareAndFlipCard(cSock, 'DEMO', `t1:${rd.responderIds[0]}`, 'A');
+      gm.declareAndFlipCard(cSock, 'DEMO', `t1:${rd.responderIds[1]}`, 'A'); // miss on 2nd
+      gm.revealAllRemainingCards('host-gm', 'DEMO');
+      gm.nextRound('host-gm', 'DEMO');
+    }
+
+    const playerId = p1.ok ? p1.playerId : null;
+    const roomState = gm.getPublicState('DEMO')!;
+    gm.destroy();
+    return {
+      session: {
+        roomCode: 'DEMO',
+        role: 'player',
+        playerId,
+        playerName: 'アリス',
         token: 'demo',
         isHost: true,
       },

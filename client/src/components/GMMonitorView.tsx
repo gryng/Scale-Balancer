@@ -1,6 +1,6 @@
 import React from 'react';
 import { ChoiceKey, PublicCard, PublicRoomState } from '../../../shared/types';
-import { getPhaseGuide, ROUND_STEPS } from '../utils/gameFlow';
+import { getPhaseGuide } from '../utils/gameFlow';
 import { BalanceScale } from './BalanceScale';
 import { TabletopCard } from './TabletopCard';
 import { BalancerVerdictShowcase, ChallengerVerdictShowcase } from './VerdictShowcase';
@@ -142,45 +142,29 @@ export const GMMonitorView: React.FC<GMMonitorViewProps> = ({
         <span className="mat-corner-pin mat-corner-pin--bl" aria-hidden="true" />
         <span className="mat-corner-pin mat-corner-pin--br" aria-hidden="true" />
 
-        {/* INTEGRATED TOP BAR: Brand + 5-Step Progress + Menu (Zero overlap at any screen size!) */}
+        {/* MINIMAL INTEGRATED TOP BAR */}
         <header className="gm-topbar">
           <div className="gm-topbar-left">
-            <div className="brand-pill">
-              <span className="brand-emblem" aria-hidden="true">⚖</span>
-              <span className="brand-title">SCALE BALANCER</span>
-              <span className="room-chip">{roomState.roomCode}</span>
-            </div>
-            <div className="gm-round-badge">
-              ROUND {round.roundNumber} / {round.totalRounds}
-            </div>
+            <span className="gm-room-round-pill">
+              <span aria-hidden="true">⚖</span>
+              <span className="mono">{roomState.roomCode}</span>
+              <span className="gm-pill-dot" aria-hidden="true">·</span>
+              <span>ROUND {round.roundNumber}/{round.totalRounds}</span>
+            </span>
           </div>
 
-          <nav className="step-rail" aria-label="ラウンド進行ステップ">
-            {ROUND_STEPS.map((s) => {
-              const state =
-                s.index < phaseGuide.stepIndex
-                  ? 'done'
-                  : s.index === phaseGuide.stepIndex
-                    ? 'active'
-                    : 'upcoming';
-              return (
-                <div key={s.index} className={`step-node step-node--${state}`}>
-                  <span className="step-dot">{state === 'done' ? '✓' : s.index}</span>
-                  <span className="step-label">{s.shortLabel}</span>
-                </div>
-              );
-            })}
-          </nav>
+          <span className={`gm-stage-pill gm-stage-pill--${phaseGuide.accent}`}>
+            {phaseGuide.stageLabel}
+          </span>
 
           <button
             type="button"
             id="btn-open-menu"
-            className="menu-trigger"
+            className="game-hud-menu-btn"
             onClick={onOpenMenu}
             aria-label="メニューを開く"
           >
-            <span>MENU</span>
-            <span aria-hidden="true">☰</span>
+            ☰
           </button>
         </header>
 
@@ -232,49 +216,31 @@ export const GMMonitorView: React.FC<GMMonitorViewProps> = ({
           })}
         </div>
 
-        {/* GM MC NARRATION BANNER (Guides the room step by step!) */}
-        {!isTableArenaPhase && (
-          <div className={`gm-mc-banner gm-mc-banner--${phaseGuide.accent}`} role="status">
-            <span className="gm-mc-icon" aria-hidden="true">🎙</span>
-            <div className="gm-mc-texts">
-              <div className="gm-mc-headline">{phaseGuide.gmHeadline}</div>
-              <div className="gm-mc-sub">{phaseGuide.gmSubtext}</div>
-            </div>
-          </div>
-        )}
-
-        {/* ==================== STEP 1: ROUND_INTRO (ROUND X CEREMONY) ==================== */}
+        {/* ==================== ROUND_INTRO ==================== */}
         {roomState.phase === 'ROUND_INTRO' && (
           <section className="gm-center-body">
-            <div className="gm-round-ceremony">
-              <span className="gm-round-ceremony-kicker">GAME MASTER ANNOUNCEMENT</span>
-              <h1 className="gm-round-ceremony-title">ROUND {round.roundNumber}</h1>
-            </div>
+            <h1 className="gm-round-ceremony-title">ROUND {round.roundNumber}</h1>
 
             <div className="gm-role-trio">
               <div className="gm-role-poster gm-role-poster--a">
-                <span className="gm-role-poster-badge">🔥 挑戦者（選択肢A）</span>
+                <span className="gm-role-poster-badge">🔥 挑戦者</span>
                 <div className="gm-role-poster-name">{round.challengerName}</div>
-                <p className="gm-role-poster-desc">
-                  お題の「選択肢A」を決め、最後にみんなの答えを連続で当てよう！
-                </p>
+                <p className="gm-role-poster-desc">選択肢Aを決め、連続正解を狙う</p>
               </div>
 
               <span className="gm-vs-medallion" aria-hidden="true">VS</span>
 
               <div className="gm-role-poster gm-role-poster--b">
-                <span className="gm-role-poster-badge">⚖ 調整師（選択肢B）</span>
+                <span className="gm-role-poster-badge">⚖ 調整師</span>
                 <div className="gm-role-poster-name">{round.balancerName}</div>
                 <p className="gm-role-poster-desc">
-                  対抗の「選択肢B」で、2問合計 <strong>{round.targetHalfCount}:{round.targetHalfCount}（半々）</strong> にすれば +{roomState.config.balancerPoints}点！
+                  合計 <strong>{round.targetHalfCount}:{round.targetHalfCount}</strong> で +{roomState.config.balancerPoints}点
                 </p>
               </div>
             </div>
 
             <div className="gm-responders-strip">
-              <span className="tag tag--brass">
-                ✋ 回答者（{responders.length}人 × 2問 ＝ 合計 {round.totalCards}個）
-              </span>
+              <span className="tag tag--brass">✋ 回答者</span>
               {responders.map((r) => (
                 <span key={r.id} className="responder-chip">
                   {r.name}
@@ -287,25 +253,23 @@ export const GMMonitorView: React.FC<GMMonitorViewProps> = ({
                 type="button"
                 id="gm-btn-start-round"
                 className="btn btn-primary btn-lg"
-                style={{ minWidth: 280 }}
+                style={{ minWidth: 260 }}
                 onClick={onProceedFromIntro}
               >
                 お題1をはじめる ▶
               </button>
             ) : (
-              <p className="field-hint" style={{ fontWeight: 700 }}>
-                挑戦者（{round.challengerName}）が「お題1をはじめる」を押すと進行します
-              </p>
+              <p className="wait-whisper">{round.challengerName} の開始待ち…</p>
             )}
           </section>
         )}
 
-        {/* ==================== STEP 2 & 3: THEME 1 & 2 CREATION / ANSWERING ==================== */}
+        {/* ==================== THEME 1 & 2 DUEL STAGE ==================== */}
         {(isChallengerTyping || isBalancerTyping || isAnswering) && (
           <section className="gm-center-body">
             {activeThemeSlot === 2 && (
               <div className="prev-theme-pill">
-                <span className="tag">お題1（回答完了・ひみつ）</span>
+                <span className="tag">お題1</span>
                 <span>{round.theme1.themeText}</span>
                 <span className="tag tag--a">A: {round.theme1.choiceA}</span>
                 <span className="tag tag--b">B: {round.theme1.choiceB}</span>
@@ -331,11 +295,11 @@ export const GMMonitorView: React.FC<GMMonitorViewProps> = ({
               >
                 <div className="gm-choice-board-head">
                   <span className="gm-choice-letter">A</span>
-                  <span>挑戦者：{round.challengerName}</span>
+                  <span>{round.challengerName}</span>
                   {isChallengerTyping && <span className="gm-typing-pill">入力中…</span>}
                 </div>
                 <div className="gm-choice-board-value">
-                  {activeTheme.choiceA ?? '選択肢Aを考え中…'}
+                  {activeTheme.choiceA ?? '考え中…'}
                 </div>
               </div>
 
@@ -353,11 +317,11 @@ export const GMMonitorView: React.FC<GMMonitorViewProps> = ({
               >
                 <div className="gm-choice-board-head">
                   <span className="gm-choice-letter">B</span>
-                  <span>調整師：{round.balancerName}</span>
+                  <span>{round.balancerName}</span>
                   {isBalancerTyping && <span className="gm-typing-pill">入力中…</span>}
                 </div>
                 <div className="gm-choice-board-value">
-                  {activeTheme.choiceB ?? (activeTheme.choiceA ? '対抗案を考え中…' : '選択肢Aの決定待ち')}
+                  {activeTheme.choiceB ?? (activeTheme.choiceA ? '考え中…' : 'A待ち')}
                 </div>
               </div>
             </div>
@@ -365,7 +329,7 @@ export const GMMonitorView: React.FC<GMMonitorViewProps> = ({
             {isAnswering && (
               <div className="gm-answer-progress-box">
                 <span className="hero-eyebrow">
-                  みんなの回答状況（{activeTheme.answeredPlayerIds.length} / {round.responderIds.length}人）
+                  {activeTheme.answeredPlayerIds.length} / {round.responderIds.length} 人が回答済み
                 </span>
                 <div className="responder-progress-grid">
                   {responders.map((r) => {
@@ -374,11 +338,10 @@ export const GMMonitorView: React.FC<GMMonitorViewProps> = ({
                       <div
                         key={r.id}
                         className={`responder-chip ${done ? 'responder-chip--done' : ''}`}
-                        style={{ padding: '9px 16px', fontSize: '0.9rem' }}
+                        style={{ padding: '8px 16px', fontSize: '0.9rem' }}
                       >
-                        <span>{done ? '✅' : '⏳'}</span>
+                        <span>{done ? '✓' : '·'}</span>
                         <span>{r.name}</span>
-                        <span>{done ? '回答済み' : '考え中…'}</span>
                       </div>
                     );
                   })}

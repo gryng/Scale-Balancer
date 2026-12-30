@@ -11,7 +11,7 @@ import { buildDevPreview, PreviewScene } from './devPreview';
 import { normalizeRoomCode } from '../../server/gameManager';
 
 function parseUrlParams(): {
-  tab: 'join' | 'create' | 'monitor';
+  tab: 'title' | 'join' | 'create' | 'monitor';
   code: string;
   autoBoard: boolean;
   preview: PreviewScene | null;
@@ -19,6 +19,7 @@ function parseUrlParams(): {
   const params = new URLSearchParams(window.location.search);
   const rawPreview = import.meta.env.DEV ? params.get('preview') : null;
   const validScenes: PreviewScene[] = [
+    'lobby',
     'gm_intro',
     'gm_theme_answer',
     'gm_reveal',
@@ -31,8 +32,11 @@ function parseUrlParams(): {
     'player_intro',
     'player_wait',
     'player_write',
+    'player_balancer',
     'player_answer',
     'player_challenger',
+    'player_verdict',
+    'results',
   ];
   const preview =
     rawPreview && validScenes.includes(rawPreview as PreviewScene)
@@ -47,7 +51,7 @@ function parseUrlParams(): {
   if (boardCode) {
     return { tab: 'monitor', code: normalizeRoomCode(boardCode), autoBoard: true, preview };
   }
-  return { tab: 'join', code: '', autoBoard: false, preview };
+  return { tab: 'title', code: '', autoBoard: false, preview };
 }
 
 export const App: React.FC = () => {
@@ -132,12 +136,19 @@ export const App: React.FC = () => {
 
   const isMonitor = effectiveSession?.role === 'monitor';
   const isHost = Boolean(effectiveSession?.isHost);
-  const isActiveGMTable = Boolean(
-    isMonitor &&
-      effectiveRoomState &&
+  const isActiveGame = Boolean(
+    effectiveRoomState &&
       effectiveRoomState.phase !== 'LOBBY' &&
       effectiveRoomState.phase !== 'GAME_OVER'
   );
+
+  const sortedDrawerPlayers = useMemo(() => {
+    if (!effectiveRoomState) return [];
+    return [...effectiveRoomState.players].sort((a, b) => {
+      if (b.score !== a.score) return b.score - a.score;
+      return b.maxStreak - a.maxStreak;
+    });
+  }, [effectiveRoomState]);
 
   const handleLeave = () => {
     setMenuOpen(false);
@@ -146,25 +157,26 @@ export const App: React.FC = () => {
 
   return (
     <div className="app-shell">
-      {!isActiveGMTable && (
+      {!isActiveGame && (
         <div className="floating-chrome">
-          <div className="brand-pill">
-            <span className="brand-emblem" aria-hidden="true">⚖</span>
-            <span className="brand-title">SCALE BALANCER</span>
-            {effectiveRoomState && <span className="room-chip">{effectiveRoomState.roomCode}</span>}
-            {effectiveSession && isMonitor && <span className="mode-chip">GM TABLE</span>}
-          </div>
+          {effectiveRoomState ? (
+            <span className="room-corner-chip">
+              <span aria-hidden="true">⚖</span>
+              <span className="mono">{effectiveRoomState.roomCode}</span>
+            </span>
+          ) : (
+            <span />
+          )}
 
           <button
             type="button"
             id="btn-open-menu"
-            className="menu-trigger"
+            className="corner-menu-btn"
             onClick={() => setMenuOpen(true)}
             aria-label="メニューを開く"
             aria-expanded={menuOpen}
           >
-            <span>MENU</span>
-            <span aria-hidden="true">☰</span>
+            ☰
           </button>
         </div>
       )}
@@ -190,6 +202,36 @@ export const App: React.FC = () => {
                 閉じる
               </button>
             </div>
+
+            {effectiveRoomState && effectiveRoomState.phase !== 'LOBBY' && (
+              <div className="menu-section">
+                <span className="menu-section-label">現在のスコア</span>
+                <div className="drawer-score-list">
+                  {sortedDrawerPlayers.map((p) => {
+                    const isC = effectiveRoomState.round?.challengerId === p.id;
+                    const isB = effectiveRoomState.round?.balancerId === p.id;
+                    const isMe = effectiveSession?.playerId === p.id;
+                    return (
+                      <div
+                        key={p.id}
+                        className={`drawer-score-row ${isMe ? 'drawer-score-row--me' : ''}`}
+                      >
+                        <div className="drawer-score-left">
+                          <span className="drawer-score-role" aria-hidden="true">
+                            {isC ? '🔥' : isB ? '⚖' : '✋'}
+                          </span>
+                          <span className="drawer-score-name">
+                            {p.name}
+                            {isMe ? '（あなた）' : ''}
+                          </span>
+                        </div>
+                        <span className="mono drawer-score-pts">{p.score}pt</span>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             <div className="menu-section">
               <span className="menu-section-label">オプション設定</span>
@@ -223,22 +265,22 @@ export const App: React.FC = () => {
               </button>
             </div>
 
-            {game.roomState && (
+            {effectiveRoomState && (
               <div className="menu-section">
-                <span className="menu-section-label">現在のルーム情報</span>
+                <span className="menu-section-label">ルーム情報</span>
                 <div className="history-card" style={{ padding: 12, gap: 4, fontSize: '0.8rem' }}>
                   <div>
                     ルームコード：
                     <span className="mono" style={{ color: 'var(--brass-bright)', fontWeight: 700 }}>
-                      {game.roomState.roomCode}
+                      {effectiveRoomState.roomCode}
                     </span>
                   </div>
                   <div>
-                    表示モード：{isMonitor ? 'GM俯瞰モニター' : 'プレイヤー（スマホ）'}
+                    表示モード：{isMonitor ? 'GM俯瞰モニター' : 'プレイヤー'}
                     {isHost ? ' / ホスト' : ''}
                   </div>
                   <div>
-                    参加人数：{game.roomState.players.length}人 ／ 調整師成功：+{game.roomState.config.balancerPoints}点
+                    参加人数：{effectiveRoomState.players.length}人 ／ 調整師成功：+{effectiveRoomState.config.balancerPoints}点
                   </div>
                 </div>
               </div>
@@ -278,7 +320,7 @@ export const App: React.FC = () => {
           style={{
             maxWidth: 580,
             width: '100%',
-            margin: isActiveGMTable ? '10px auto 0' : '68px auto 0',
+            margin: isActiveGame ? '8px auto 0' : '58px auto 0',
             padding: '0 16px',
             display: 'flex',
             flexDirection: 'column',
@@ -383,6 +425,7 @@ export const App: React.FC = () => {
           personal={effectivePersonal}
           myPlayerId={effectiveSession?.playerId ?? null}
           isHost={isHost}
+          onOpenMenu={() => setMenuOpen(true)}
           onProceedFromIntro={game.proceedFromIntro}
           onRerollTheme={game.rerollTheme}
           onSubmitChallengerChoice={game.submitChallengerChoice}

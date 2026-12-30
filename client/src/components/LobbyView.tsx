@@ -30,7 +30,9 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
 }) => {
   const [qrDataUrl, setQrDataUrl] = useState<string>('');
   const [copied, setCopied] = useState(false);
-  const [showRules, setShowRules] = useState(false);
+  const [showQrModal, setShowQrModal] = useState(false);
+  const [showRulesModal, setShowRulesModal] = useState(false);
+  const [editOrder, setEditOrder] = useState(false);
 
   const baseUrl = `${window.location.origin}${window.location.pathname}`;
   const joinUrl = `${baseUrl}?join=${roomState.roomCode}`;
@@ -38,7 +40,7 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
 
   useEffect(() => {
     QRCode.toDataURL(joinUrl, {
-      width: 220,
+      width: 240,
       margin: 1,
       color: { dark: '#1f2430', light: '#ffffff' },
     })
@@ -58,143 +60,165 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
 
   const count = roomState.players.length;
   const canStart = count >= 3;
-  const responderCount = Math.max(0, count - 2);
   const totalRounds = count * roomState.config.cycles;
 
   return (
-    <main className={`main-container ${isMonitor ? 'main-container--wide' : ''}`}>
-      <div className={isMonitor ? 'lobby-gm-grid' : 'form-stack'}>
-        <section className="panel panel--accent lobby-hero">
-          <span className="hero-eyebrow">ROOM CODE</span>
-          <div className="code-display" id="lobby-room-code">
+    <main className={`lobby-stage ${isMonitor ? 'lobby-stage--wide' : ''}`}>
+      <div className={isMonitor ? 'lobby-gm-grid' : 'lobby-mobile-stack'}>
+        {/* Room Code Centerpiece */}
+        <section className="lobby-code-stage">
+          <span className="lobby-code-kicker">ROOM CODE</span>
+          <button
+            type="button"
+            id="lobby-room-code"
+            className="lobby-code-btn"
+            onClick={copyJoinUrl}
+            title="タップして参加URLをコピー"
+          >
             {roomState.roomCode}
-          </div>
-          {qrDataUrl && (
-            <div className="qr-frame">
+          </button>
+          <span className="lobby-copy-hint" role="status" aria-live="polite">
+            {copied ? 'URLをコピーしました ✓' : 'タップでURLをコピー'}
+          </span>
+
+          {isMonitor && qrDataUrl && (
+            <div className="qr-frame" style={{ marginTop: 10 }}>
               <img src={qrDataUrl} alt={`ルーム ${roomState.roomCode} 参加QRコード`} />
             </div>
           )}
-          <p className="field-hint">
-            参加者は各自のスマホでQRコードを読み取るか、4文字のルームコードを入力して参加
-          </p>
-          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
+
+          <div className="lobby-util-row">
+            {!isMonitor && (
+              <button
+                type="button"
+                id="btn-open-qr"
+                className="lobby-util-pill"
+                onClick={() => setShowQrModal(true)}
+              >
+                QRコード
+              </button>
+            )}
             <button
               type="button"
-              id="btn-copy-invite"
-              className="btn btn-secondary btn-sm"
-              onClick={copyJoinUrl}
+              id="btn-toggle-rules"
+              className="lobby-util-pill"
+              onClick={() => setShowRulesModal(true)}
             >
-              {copied ? 'コピーしました ✓' : '参加URLをコピー'}
-            </button>
-            <button
-              type="button"
-              id="btn-lobby-briefing"
-              className="btn btn-secondary btn-sm"
-              onClick={onOpenBriefing}
-            >
-              ▶ ルール説明を開く
+              ⚙ ルール
             </button>
             {!isMonitor && (
               <a
                 href={boardUrl}
                 target="_blank"
                 rel="noreferrer"
-                className="btn btn-secondary btn-sm"
+                className="lobby-util-pill"
                 style={{ textDecoration: 'none' }}
               >
-                GM俯瞰画面を別タブで開く
+                📺 GM画面
               </a>
             )}
+            <button
+              type="button"
+              id="btn-lobby-briefing"
+              className="lobby-util-pill"
+              onClick={onOpenBriefing}
+            >
+              遊び方
+            </button>
           </div>
         </section>
 
-        <div className="form-stack">
-          <section className="panel form-stack">
-            <div className="panel-header" style={{ marginBottom: 4 }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                <h2 className="panel-title">参加プレイヤー（{count}人）</h2>
-                <span className="tag tag--brass">
-                  {count >= 5 && count <= 6
-                    ? '推奨人数 ✦'
-                    : count >= 4
-                      ? 'プレイ可能'
-                      : '推奨 5〜6人（3人〜開始可）'}
-                </span>
-              </div>
-              {isHost && count >= 2 && (
-                <button
-                  type="button"
-                  id="btn-shuffle-order"
-                  className="btn btn-secondary btn-sm"
-                  onClick={onShuffleOrder}
-                >
-                  順番シャッフル
-                </button>
-              )}
+        {/* Player Seat Coasters */}
+        <section className="lobby-seats-stage">
+          <div className="lobby-seats-head">
+            <h2 className="lobby-seats-title">
+              メンバー <span className="lobby-seats-count">{count}人</span>
+            </h2>
+            {isHost && count >= 2 && (
+              <button
+                type="button"
+                id="btn-edit-order"
+                className={`lobby-util-pill ${editOrder ? 'lobby-util-pill--active' : ''}`}
+                onClick={() => setEditOrder((v) => !v)}
+              >
+                {editOrder ? '完了' : '順番を編集'}
+              </button>
+            )}
+          </div>
+
+          {isHost && editOrder && count >= 2 && (
+            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+              <button
+                type="button"
+                id="btn-shuffle-order"
+                className="lobby-util-pill"
+                onClick={onShuffleOrder}
+              >
+                🎲 シャッフル
+              </button>
             </div>
+          )}
 
-            {count >= 3 && (
-              <p className="field-hint">
-                全 <strong>{totalRounds}ラウンド</strong> ／ 1ラウンドあたり回答者 <strong>{responderCount}人</strong>（2問合計 <strong>{responderCount * 2}個</strong>・半々目標 <strong>{responderCount}:{responderCount}</strong>）
-              </p>
-            )}
-
-            {count === 0 ? (
-              <p className="field-hint" style={{ textAlign: 'center', padding: '18px 0' }}>
-                スマホからの参加を待っています...（3人以上で開始可能／5〜6人推奨）
-              </p>
-            ) : (
-              <div className="player-list">
-                {roomState.players.map((p, idx) => (
-                  <div key={p.id} className="player-row">
-                    <div className="player-row-left">
-                      <span className="player-order-num">{idx + 1}</span>
-                      <span className={`status-dot ${p.connected ? '' : 'status-dot--off'}`} />
-                      <span style={{ fontWeight: 800 }}>
-                        {p.name}
-                        {p.id === myPlayerId ? '（あなた）' : ''}
-                      </span>
-                      {p.isHost && <span className="tag tag--brass">HOST</span>}
-                      {idx === 0 && count >= 2 && <span className="tag tag--a">R1 挑戦者</span>}
-                      {idx === 1 && count >= 2 && <span className="tag tag--b">R1 調整師</span>}
-                    </div>
-
-                    {isHost && (
-                      <div className="player-row-actions">
-                        <button
-                          type="button"
-                          className="icon-btn"
-                          title="順番を上に"
-                          disabled={idx === 0}
-                          onClick={() => onMovePlayer(p.id, 'up')}
-                        >
-                          ↑
-                        </button>
-                        <button
-                          type="button"
-                          className="icon-btn"
-                          title="順番を下に"
-                          disabled={idx === count - 1}
-                          onClick={() => onMovePlayer(p.id, 'down')}
-                        >
-                          ↓
-                        </button>
-                        {!p.isHost && (
-                          <button
-                            type="button"
-                            className="btn btn-danger btn-sm"
-                            onClick={() => onKickPlayer(p.id)}
-                          >
-                            退出
-                          </button>
-                        )}
-                      </div>
-                    )}
+          {count === 0 ? (
+            <p className="wait-whisper" style={{ padding: '24px 0' }}>
+              参加を待っています…（3人以上・推奨5〜6人）
+            </p>
+          ) : (
+            <div className="seat-coaster-grid">
+              {roomState.players.map((p, idx) => (
+                <div
+                  key={p.id}
+                  className={`seat-coaster ${p.id === myPlayerId ? 'seat-coaster--me' : ''}`}
+                >
+                  <div className="seat-coaster-main">
+                    <span className="player-order-num">{idx + 1}</span>
+                    <span className={`status-dot ${p.connected ? '' : 'status-dot--off'}`} />
+                    <span className="seat-coaster-name">
+                      {p.name}
+                      {p.id === myPlayerId ? '（あなた）' : ''}
+                    </span>
+                    {p.isHost && <span className="tag tag--brass">HOST</span>}
+                    {idx === 0 && count >= 2 && <span className="tag tag--a">R1挑戦</span>}
+                    {idx === 1 && count >= 2 && <span className="tag tag--b">R1調整</span>}
                   </div>
-                ))}
-              </div>
-            )}
 
+                  {isHost && editOrder && (
+                    <div className="player-row-actions">
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        title="順番を上に"
+                        disabled={idx === 0}
+                        onClick={() => onMovePlayer(p.id, 'up')}
+                      >
+                        ↑
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        title="順番を下に"
+                        disabled={idx === count - 1}
+                        onClick={() => onMovePlayer(p.id, 'down')}
+                      >
+                        ↓
+                      </button>
+                      {!p.isHost && (
+                        <button
+                          type="button"
+                          className="btn btn-danger btn-sm"
+                          onClick={() => onKickPlayer(p.id)}
+                        >
+                          退出
+                        </button>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+
+          <div className="lobby-cta-wrap">
             {isHost ? (
               <button
                 type="button"
@@ -204,42 +228,82 @@ export const LobbyView: React.FC<LobbyViewProps> = ({
                 onClick={onStartGame}
               >
                 {canStart
-                  ? `ゲームを開始する（全${totalRounds}ラウンド）`
-                  : `あと${3 - count}人以上の参加が必要です`}
+                  ? `ゲームを開始する（全${totalRounds}ラウンド） ▶`
+                  : `あと${3 - count}人で開始できます`}
               </button>
             ) : (
-              <div className="wait-card" style={{ padding: '14px 16px' }} role="status">
-                <span className="wait-card-badge">☕ 今は操作不要（待機中）</span>
-                <p className="wait-card-desc">
-                  ホストが「ゲームを開始する」を押すまで、このままお待ちください。
-                </p>
-              </div>
+              <p className="wait-whisper" role="status">
+                ホストの開始を待っています…
+              </p>
             )}
-          </section>
+          </div>
+        </section>
+      </div>
 
-          <section className="panel form-stack">
-            <div className="panel-header" style={{ marginBottom: showRules ? 8 : 0 }}>
-              <h2 className="panel-title">ルール設定</h2>
+      {/* QR Code Modal (for mobile/tablet hosts & guests) */}
+      {showQrModal && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="参加QRコード"
+          onClick={() => setShowQrModal(false)}
+        >
+          <div className="compact-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="menu-drawer-header">
+              <span className="menu-drawer-title">参加QRコード</span>
               <button
                 type="button"
-                id="btn-toggle-rules"
                 className="btn btn-secondary btn-sm"
-                onClick={() => setShowRules((v) => !v)}
+                onClick={() => setShowQrModal(false)}
               >
-                {showRules ? '閉じる' : isHost ? '変更する' : '確認する'}
+                閉じる
               </button>
             </div>
-
-            {!showRules ? (
-              <p className="field-hint">
-                周回数：{roomState.config.cycles}周 ／ 調整師成功：+{roomState.config.balancerPoints}点 ／ 振り切れペナルティ：-1点 ／ 回答者：0点（正直回答）
-              </p>
-            ) : (
-              <RuleSettings config={roomState.config} onChange={onUpdateConfig} disabled={!isHost} />
+            <div className="code-display" style={{ textAlign: 'center' }}>
+              {roomState.roomCode}
+            </div>
+            {qrDataUrl && (
+              <div className="qr-frame" style={{ alignSelf: 'center' }}>
+                <img src={qrDataUrl} alt={`ルーム ${roomState.roomCode} 参加QRコード`} />
+              </div>
             )}
-          </section>
+            <button
+              type="button"
+              id="btn-copy-invite"
+              className="btn btn-primary btn-full"
+              onClick={copyJoinUrl}
+            >
+              {copied ? 'URLをコピーしました ✓' : '参加URLをコピー'}
+            </button>
+          </div>
         </div>
-      </div>
+      )}
+
+      {/* Rules Modal */}
+      {showRulesModal && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-label="ルール設定"
+          onClick={() => setShowRulesModal(false)}
+        >
+          <div className="compact-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="menu-drawer-header">
+              <span className="menu-drawer-title">⚙ ルール設定</span>
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                onClick={() => setShowRulesModal(false)}
+              >
+                閉じる
+              </button>
+            </div>
+            <RuleSettings config={roomState.config} onChange={onUpdateConfig} disabled={!isHost} />
+          </div>
+        </div>
+      )}
     </main>
   );
 };

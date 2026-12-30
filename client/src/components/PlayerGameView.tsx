@@ -6,7 +6,7 @@ import {
   PublicCard,
   PublicRoomState,
 } from '../../../shared/types';
-import { getPhaseGuide, getRoleMeta, ROUND_STEPS } from '../utils/gameFlow';
+import { getPhaseGuide, getRoleMeta } from '../utils/gameFlow';
 import { BalanceScale } from './BalanceScale';
 import { TabletopCard } from './TabletopCard';
 import { BalancerVerdictShowcase, ChallengerVerdictShowcase } from './VerdictShowcase';
@@ -16,6 +16,7 @@ interface PlayerGameViewProps {
   personal: PersonalState | null;
   myPlayerId: string | null;
   isHost: boolean;
+  onOpenMenu: () => void;
   onProceedFromIntro: () => void;
   onRerollTheme: () => void;
   onSubmitChallengerChoice: (themeText: string, choiceA: string) => void;
@@ -35,6 +36,7 @@ export const PlayerGameView: React.FC<PlayerGameViewProps> = ({
   personal,
   myPlayerId,
   isHost,
+  onOpenMenu,
   onProceedFromIntro,
   onRerollTheme,
   onSubmitChallengerChoice,
@@ -84,6 +86,7 @@ export const PlayerGameView: React.FC<PlayerGameViewProps> = ({
   const [pickedChoice, setPickedChoice] = useState<ChoiceKey | null>(null);
   const [changingAnswer, setChangingAnswer] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+  const [showCardsInVerdict, setShowCardsInVerdict] = useState(false);
 
   useEffect(() => {
     setThemeInput(serverThemeText);
@@ -94,6 +97,7 @@ export const PlayerGameView: React.FC<PlayerGameViewProps> = ({
     setChoiceBInput('');
     setPickedChoice(null);
     setChangingAnswer(false);
+    setShowCardsInVerdict(false);
   }, [roomState.phase, roomState.currentRound]);
 
   useEffect(() => {
@@ -155,7 +159,6 @@ export const PlayerGameView: React.FC<PlayerGameViewProps> = ({
       canDeclare
   );
 
-  // Determine clearly whether THIS player needs to tap anything right now
   const isMyActionTurn =
     (roomState.phase === 'ROUND_INTRO' && isChallenger) ||
     ((roomState.phase === 'THEME1_CHALLENGER' || roomState.phase === 'THEME2_CHALLENGER') &&
@@ -199,192 +202,200 @@ export const PlayerGameView: React.FC<PlayerGameViewProps> = ({
     }
   };
 
-  return (
-    <main className={`phone-tabletop ${showDeclareDock ? 'phone-tabletop--with-dock' : ''}`}>
-      {/* 1. UNMISTAKABLE ROLE IDENTITY BANNER (Always visible!) */}
-      <header className={`player-role-banner player-role-banner--${roleMeta.accent}`}>
-        <div className="player-role-banner-top">
-          <div className="player-role-identity">
-            <span className="player-role-icon" aria-hidden="true">
-              {roleMeta.icon}
+  const revealedTotal = round.revealedCountA + round.revealedCountB;
+  const fillAPct = revealedTotal > 0 ? Math.round((round.revealedCountA / revealedTotal) * 100) : 50;
+  const fillBPct = 100 - fillAPct;
+
+  const renderAnswersGrids = () => (
+    <div className="phone-answers-stack">
+      {[
+        { slot: 1 as const, theme: round.theme1, answers: theme1Answers },
+        { slot: 2 as const, theme: round.theme2, answers: theme2Answers },
+      ].map(({ slot, theme, answers }) => (
+        <div key={slot} className="phone-answer-zone">
+          <div className="phone-answer-zone-head">
+            <span className="phone-answer-zone-title">
+              お題{slot}：{theme.themeText}
             </span>
-            <div className="player-role-texts">
-              <span className="player-role-kicker">ROUND {round.roundNumber} / {round.totalRounds} のあなたの役職</span>
-              <strong className="player-role-title">{roleMeta.title}</strong>
+            <div style={{ display: 'flex', gap: 5 }}>
+              <span className="tag tag--a">A: {theme.choiceA}</span>
+              <span className="tag tag--b">B: {theme.choiceB}</span>
             </div>
           </div>
 
-          <span
-            className={`turn-state-pill ${
-              isMyActionTurn ? 'turn-state-pill--act' : 'turn-state-pill--wait'
-            }`}
-          >
-            {isMyActionTurn ? '👇 出番' : '☕ 待機'}
-          </span>
+          <div className="gm-zone-cards" style={{ gap: 10 }}>
+            {answers.map((card, idx) => {
+              const isSuspense = pending?.cardId === card.cardId;
+              const isSelected = !isSuspense && round.selectedCardId === card.cardId;
+              const interactive =
+                !card.revealed &&
+                !pending &&
+                ((roomState.phase === 'REVEAL' && round.streakActive && canDeclare) ||
+                  (roomState.phase === 'CHALLENGER_VERDICT' && canRevealRemaining));
+              return (
+                <TabletopCard
+                  key={card.cardId}
+                  card={card}
+                  choiceAText={theme.choiceA ?? 'A'}
+                  choiceBText={theme.choiceB ?? 'B'}
+                  isSelected={isSelected}
+                  isSuspense={isSuspense}
+                  interactive={interactive}
+                  tiltDeg={PHONE_TILTS[(slot * 2 + idx) % PHONE_TILTS.length]}
+                  compact
+                  onClick={() => handlePhoneAnswerClick(card)}
+                />
+              );
+            })}
+          </div>
         </div>
-        <p className="player-role-mission">{roleMeta.mission}</p>
+      ))}
+    </div>
+  );
+
+  return (
+    <main
+      className={`phone-game-stage ${showDeclareDock ? 'phone-tabletop--with-dock' : ''}`}
+      data-turn={isMyActionTurn ? 'act' : 'wait'}
+      data-accent={roleMeta.accent}
+    >
+      {/* 1. ULTRA-SLIM 42px INTEGRATED GAME HUD */}
+      <header className="game-hud">
+        {roomState.phase === 'ROUND_INTRO' ? (
+          <span className="game-hud-stage">
+            ROUND {round.roundNumber} / {round.totalRounds}
+          </span>
+        ) : (
+          <button
+            type="button"
+            className={`game-hud-role game-hud-role--${roleMeta.accent}`}
+            onClick={onOpenMenu}
+            title="スコア・メニューを開く"
+          >
+            <span aria-hidden="true">{roleMeta.icon}</span>
+            <span>{roleMeta.shortTitle}</span>
+          </button>
+        )}
+
+        {roomState.phase !== 'ROUND_INTRO' && (
+          <span
+            className={[
+              'game-hud-stage',
+              roomState.phase === 'REVEAL' && round.streakCount >= 3 ? 'game-hud-stage--hot' : '',
+            ]
+              .filter(Boolean)
+              .join(' ')}
+          >
+            {roomState.phase === 'REVEAL'
+              ? `🔥 ${round.streakCount}連続`
+              : `R${round.roundNumber} · ${phaseGuide.stageLabel}`}
+          </span>
+        )}
+
+        <button
+          type="button"
+          id="btn-open-menu"
+          className="game-hud-menu-btn"
+          onClick={onOpenMenu}
+          aria-label="メニューを開く"
+        >
+          ☰
+        </button>
       </header>
 
-      {/* 2. COMPACT 5-STEP ROUND PROGRESS BAR */}
-      <nav className="step-rail step-rail--compact" aria-label="ラウンド進行">
-        {ROUND_STEPS.map((s) => {
-          const state =
-            s.index < phaseGuide.stepIndex
-              ? 'done'
-              : s.index === phaseGuide.stepIndex
-                ? 'active'
-                : 'upcoming';
-          return (
-            <div key={s.index} className={`step-node step-node--${state}`}>
-              <span className="step-dot">{state === 'done' ? '✓' : s.index}</span>
-              <span className="step-label">{s.shortLabel}</span>
-            </div>
-          );
-        })}
-      </nav>
-
-      {/* ==================== STEP 1: ROUND_INTRO (ROUND X SPLASH + PERSONAL ROLE) ==================== */}
-      {roomState.phase === 'ROUND_INTRO' && (
-        <section className="phone-stage-stack">
-          <div className="round-splash-card">
-            <span className="round-splash-eyebrow">NEW ROUND</span>
-            <h1 className="round-splash-num">ROUND {round.roundNumber}</h1>
-            <p className="round-splash-sub">
-              全 {round.totalRounds} ラウンド中 {round.roundNumber} ラウンド目
-            </p>
-          </div>
-
-          {/* Giant Personal Role Spotlight */}
-          <div className={`my-role-spotlight my-role-spotlight--${roleMeta.accent}`}>
-            <span className="my-role-spotlight-kicker">今回のあなたの役職</span>
-            <div className="my-role-spotlight-main">
-              <span aria-hidden="true">{roleMeta.icon}</span>
-              <span>{roleMeta.title}</span>
-            </div>
-            <p className="my-role-spotlight-desc">{roleMeta.mission}</p>
-          </div>
-
-          {/* All Roles Summary */}
-          <div className="role-summary-strip">
-            <div className="role-summary-row">
-              <span className="tag tag--a">🔥 挑戦者</span>
-              <strong>
-                {round.challengerName}
-                {isChallenger ? '（あなた）' : ''}
-              </strong>
-            </div>
-            <div className="role-summary-row">
-              <span className="tag tag--b">⚖ 調整師</span>
-              <strong>
-                {round.balancerName}
-                {isBalancer ? '（あなた）' : ''}
-              </strong>
-            </div>
-            <div className="role-summary-row">
-              <span className="tag tag--brass">✋ 回答者</span>
-              <span style={{ fontWeight: 700, fontSize: '0.84rem' }}>
-                {responders.map((r) => r.name).join('・')}
-              </span>
-            </div>
-          </div>
-
-          {isChallenger ? (
-            <button
-              type="button"
-              id="btn-proceed-intro"
-              className="btn btn-primary btn-full btn-lg"
-              disabled={submitting}
-              onClick={() => {
-                if (submitting) return;
-                setSubmitting(true);
-                onProceedFromIntro();
-              }}
-            >
-              {submitting ? '送信中…' : 'お題1をはじめる ▶'}
-            </button>
-          ) : (
-            <div className="wait-card" role="status">
-              <span className="wait-card-badge">☕ 今は操作不要（待機中）</span>
-              <strong className="wait-card-title">
-                挑戦者「{round.challengerName}」の開始を待っています
-              </strong>
-              <p className="wait-card-desc">
-                お題1が始まるまで、画面はそのままでお待ちください。
-              </p>
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* ==================== STEP 2 & 3A: CHALLENGER WRITES CHOICE A ==================== */}
-      {(roomState.phase === 'THEME1_CHALLENGER' || roomState.phase === 'THEME2_CHALLENGER') && (
-        <section className="phone-stage-stack">
-          {activeThemeSlot === 2 && (
-            <div className="prev-theme-pill">
-              <span className="tag">お題1 完了</span>
-              <span>{round.theme1.themeText}</span>
-              <span className="tag tag--a">A: {round.theme1.choiceA}</span>
-              <span className="tag tag--b">B: {round.theme1.choiceB}</span>
-            </div>
-          )}
-
-          {isChallenger ? (
-            <form onSubmit={handleChallengerSubmit} className="phone-stage-stack">
-              <div className="turn-prompt-banner turn-prompt-banner--a">
-                👇 あなたの出番！ お題{activeThemeSlot}と【選択肢A】を決めよう
+      {/* 2. SCENE STAGE (1 Screen = 1 Subject = 1 Action) */}
+      <div key={`${roomState.currentRound}-${roomState.phase}`} className="game-scene">
+        {/* ==================== ROUND_INTRO: 1 GIANT ROLE CARD ==================== */}
+        {roomState.phase === 'ROUND_INTRO' && (
+          <section className="stage-centered">
+            <div className={`role-reveal-card role-reveal-card--${roleMeta.accent}`}>
+              <span className="tcard-corner-idx tcard-corner-idx--tl">R{round.roundNumber}</span>
+              <span className="tcard-corner-idx tcard-corner-idx--br">R{round.roundNumber}</span>
+              <span className="role-reveal-kicker">あなたの役職</span>
+              <div className="role-reveal-icon" aria-hidden="true">
+                {roleMeta.icon}
               </div>
+              <h1 className="role-reveal-title">{roleMeta.title}</h1>
+              <p className="role-reveal-mission">{roleMeta.mission}</p>
+            </div>
 
-              {/* Theme Input Plaque */}
-              <div className="write-card write-card--theme">
-                <div className="write-card-inner">
-                  <div
-                    style={{
-                      width: '100%',
-                      display: 'flex',
-                      justifyContent: 'space-between',
-                      alignItems: 'center',
-                      gap: 8,
-                    }}
-                  >
-                    <span className="write-card-label">お題 {activeThemeSlot} / 2（自由に変更OK）</span>
-                    <button
-                      type="button"
-                      id="btn-reroll-theme"
-                      className="btn btn-secondary btn-sm"
-                      disabled={submitting}
-                      onClick={() => {
-                        if (submitting) return;
-                        setSubmitting(true);
-                        onRerollTheme();
-                      }}
-                    >
-                      🎲 別のお題
-                    </button>
-                  </div>
-                  <textarea
-                    id="input-theme-text"
-                    className="card-ink-input"
-                    rows={2}
-                    maxLength={60}
-                    value={themeInput}
-                    onChange={(e) => {
-                      setSubmitting(false);
-                      setThemeInput(e.target.value.replace(/\r?\n/g, ''));
-                    }}
-                    placeholder="お題を入力…"
-                    aria-label="お題"
-                    style={{ resize: 'none', lineHeight: 1.4 }}
-                    required
-                  />
+            <div className="matchup-whisper">
+              <span className="tag tag--a">🔥 {round.challengerName}</span>
+              <span className="matchup-whisper-x">×</span>
+              <span className="tag tag--b">⚖ {round.balancerName}</span>
+            </div>
+
+            <div className="stage-bottom-cta">
+              {isChallenger ? (
+                <button
+                  type="button"
+                  id="btn-proceed-intro"
+                  className="btn btn-primary btn-full btn-lg"
+                  disabled={submitting}
+                  onClick={() => {
+                    if (submitting) return;
+                    setSubmitting(true);
+                    onProceedFromIntro();
+                  }}
+                >
+                  {submitting ? '送信中…' : 'お題1へ ▶'}
+                </button>
+              ) : (
+                <p className="wait-whisper" role="status">
+                  {round.challengerName} が始めるのを待っています…
+                </p>
+              )}
+            </div>
+          </section>
+        )}
+
+        {/* ==================== THEME 1/2 CHALLENGER ==================== */}
+        {(roomState.phase === 'THEME1_CHALLENGER' || roomState.phase === 'THEME2_CHALLENGER') && (
+          isChallenger ? (
+            <form onSubmit={handleChallengerSubmit} className="stage-centered stage-centered--form">
+              {activeThemeSlot === 2 && (
+                <div className="recap-mini-pill">
+                  お題1：{round.theme1.choiceA} vs {round.theme1.choiceB}
                 </div>
+              )}
+
+              <div className="theme-strip-inline">
+                <textarea
+                  id="input-theme-text"
+                  className="theme-strip-input"
+                  rows={2}
+                  maxLength={60}
+                  value={themeInput}
+                  onChange={(e) => {
+                    setSubmitting(false);
+                    setThemeInput(e.target.value.replace(/\r?\n/g, ''));
+                  }}
+                  placeholder="お題を入力…"
+                  aria-label="お題"
+                  required
+                />
+                <button
+                  type="button"
+                  id="btn-reroll-theme"
+                  className="theme-reroll-icon-btn"
+                  title="別のお題にする"
+                  aria-label="別のお題にする"
+                  disabled={submitting}
+                  onClick={() => {
+                    if (submitting) return;
+                    setSubmitting(true);
+                    onRerollTheme();
+                  }}
+                >
+                  🎲
+                </button>
               </div>
 
-              {/* Coral Red Choice A Input Plaque */}
-              <div className="write-card write-card--a">
+              <div className="write-card write-card--a write-card--hero">
                 <div className="write-card-inner">
                   <span className="tcard-corner-idx tcard-corner-idx--tl">A</span>
                   <span className="tcard-corner-idx tcard-corner-idx--br">A</span>
-                  <span className="write-card-label">挑戦者の【選択肢 A】を入力</span>
+                  <span className="write-card-label">選択肢 A</span>
                   <input
                     id="input-choice-a"
                     className="card-ink-input"
@@ -395,83 +406,61 @@ export const PlayerGameView: React.FC<PlayerGameViewProps> = ({
                       setSubmitting(false);
                       setChoiceAInput(e.target.value);
                     }}
-                    placeholder="例：黒 ／ 旅行 ／ 寿司"
+                    placeholder="例：黒 ／ 旅行"
                     aria-label="選択肢A"
                     required
                   />
-                  <span style={{ fontSize: '0.75rem', opacity: 0.9 }}>
-                    決めたら調整師（{round.balancerName}）へバトンタッチします
+                </div>
+              </div>
+
+              <div className="stage-bottom-cta">
+                <button
+                  type="submit"
+                  id="btn-submit-choice-a"
+                  className="btn btn-choice-a btn-full btn-lg"
+                  disabled={submitting || !themeInput.trim() || !choiceAInput.trim()}
+                >
+                  {submitting ? '送信中…' : '選択肢 A を決定 ▶'}
+                </button>
+              </div>
+            </form>
+          ) : (
+            <section className="wait-stage" role="status">
+              <div className="wait-card-float wait-card-float--a" aria-hidden="true">
+                <span>A</span>
+              </div>
+              <h1 className="wait-stage-title">
+                {round.challengerName} が選択肢 A を作成中…
+              </h1>
+              {activeTheme.themeText && (
+                <p className="wait-stage-sub">「{activeTheme.themeText}」</p>
+              )}
+              {isBalancer && (
+                <span className="wait-next-pill">次があなたの番です</span>
+              )}
+            </section>
+          )
+        )}
+
+        {/* ==================== THEME 1/2 BALANCER ==================== */}
+        {(roomState.phase === 'THEME1_BALANCER' || roomState.phase === 'THEME2_BALANCER') && (
+          isBalancer ? (
+            <form onSubmit={handleBalancerSubmit} className="stage-centered stage-centered--form">
+              <div className="vs-ref-strip">
+                <div className="vs-ref-theme">{activeTheme.themeText}</div>
+                <div className="vs-ref-meta">
+                  <span className="tag tag--a">A：{activeTheme.choiceA}</span>
+                  <span className="vs-ref-goal">
+                    目標 {round.targetHalfCount}:{round.targetHalfCount}
                   </span>
                 </div>
               </div>
 
-              <button
-                type="submit"
-                id="btn-submit-choice-a"
-                className="btn btn-choice-a btn-full btn-lg"
-                disabled={submitting || !themeInput.trim() || !choiceAInput.trim()}
-              >
-                {submitting ? '送信中…' : '選択肢Aを決定する ▶'}
-              </button>
-            </form>
-          ) : (
-            <div className="phone-stage-stack">
-              <div className="physical-theme-card">
-                <span className="theme-card-kicker">お題 {activeThemeSlot} / 2</span>
-                <div className="theme-card-heading">
-                  {activeTheme.themeText || 'お題を選んでいます…'}
-                </div>
-              </div>
-
-              <div className="wait-card" role="status">
-                <span className="wait-card-badge">☕ 今は操作不要（待機中）</span>
-                <strong className="wait-card-title">
-                  ⏳ 挑戦者「{round.challengerName}」が【選択肢A】を考えています
-                </strong>
-                <p className="wait-card-desc">
-                  {isBalancer
-                    ? '選択肢Aが決まったら、次はあなたの出番（対抗の選択肢B）です！'
-                    : '選択肢AとBが決まったら、あなたの回答タイムになります。そのままお待ちください。'}
-                </p>
-              </div>
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* ==================== STEP 2 & 3B: BALANCER WRITES CHOICE B ==================== */}
-      {(roomState.phase === 'THEME1_BALANCER' || roomState.phase === 'THEME2_BALANCER') && (
-        <section className="phone-stage-stack">
-          {activeThemeSlot === 2 && (
-            <div className="prev-theme-pill">
-              <span className="tag">お題1 完了</span>
-              <span>{round.theme1.themeText}</span>
-              <span className="tag tag--a">A: {round.theme1.choiceA}</span>
-              <span className="tag tag--b">B: {round.theme1.choiceB}</span>
-            </div>
-          )}
-
-          <div className="physical-theme-card" style={{ padding: '16px 18px' }}>
-            <span className="theme-card-kicker">お題 {activeThemeSlot} / 2</span>
-            <div className="theme-card-heading" style={{ fontSize: '1.25rem' }}>
-              {activeTheme.themeText}
-            </div>
-            <span className="tag tag--a" style={{ fontSize: '0.88rem', padding: '5px 14px', marginTop: 4 }}>
-              挑戦者の選択肢 A：{activeTheme.choiceA}
-            </span>
-          </div>
-
-          {isBalancer ? (
-            <form onSubmit={handleBalancerSubmit} className="phone-stage-stack">
-              <div className="turn-prompt-banner turn-prompt-banner--b">
-                👇 あなたの出番！ 半々に割れそうな【選択肢B】を決めよう
-              </div>
-
-              <div className="write-card write-card--b">
-                <div className="write-card-inner" style={{ minHeight: 214 }}>
+              <div className="write-card write-card--b write-card--hero">
+                <div className="write-card-inner">
                   <span className="tcard-corner-idx tcard-corner-idx--tl">B</span>
                   <span className="tcard-corner-idx tcard-corner-idx--br">B</span>
-                  <span className="write-card-label">調整師の対抗【選択肢 B】を入力</span>
+                  <span className="write-card-label">選択肢 B</span>
                   <input
                     id="input-choice-b"
                     className="card-ink-input"
@@ -482,358 +471,343 @@ export const PlayerGameView: React.FC<PlayerGameViewProps> = ({
                       setSubmitting(false);
                       setChoiceBInput(e.target.value);
                     }}
-                    placeholder="ちょうど半々に割れる対抗案…"
+                    placeholder="半々に割れる対抗案"
                     aria-label="選択肢B"
                     required
                   />
-                  <span style={{ fontSize: '0.75rem', opacity: 0.9 }}>
-                    2問合計で A {round.targetHalfCount}：B {round.targetHalfCount} を狙おう！
-                  </span>
                 </div>
               </div>
 
-              <button
-                type="submit"
-                id="btn-submit-choice-b"
-                className="btn btn-choice-b btn-full btn-lg"
-                disabled={submitting || !choiceBInput.trim()}
-              >
-                {submitting ? '送信中…' : '選択肢Bを決定する ▶'}
-              </button>
-            </form>
-          ) : (
-            <div className="wait-card" role="status">
-              <span className="wait-card-badge">☕ 今は操作不要（待機中）</span>
-              <strong className="wait-card-title">
-                ⏳ 調整師「{round.balancerName}」が対抗の【選択肢B】を考えています
-              </strong>
-              <p className="wait-card-desc">
-                {isResponder
-                  ? '選択肢Bが決まったら、すぐあなたの回答タイムです！'
-                  : '対抗案が決まるまで、そのままお待ちください。'}
-              </p>
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* ==================== STEP 2 & 3C: RESPONDERS PICK A OR B ==================== */}
-      {(roomState.phase === 'THEME1_ANSWER' || roomState.phase === 'THEME2_ANSWER') && (
-        <section className="phone-stage-stack">
-          <div className="physical-theme-card">
-            <span className="theme-card-kicker">お題 {activeThemeSlot} / 2</span>
-            <h1 className="theme-card-heading">{activeTheme.themeText}</h1>
-          </div>
-
-          {isResponder ? (
-            !hasAnswered || changingAnswer ? (
-              <div className="hand-stage" style={{ gap: 14 }}>
-                <div className="turn-prompt-banner turn-prompt-banner--brass" style={{ width: '100%' }}>
-                  👇 あなたの出番！ 好きな方をタップ
-                </div>
-
-                {/* Fanned 2-Choice Tactile Selector */}
-                <div className="hand-fan" role="group" aria-label="選択肢AとBから選ぶ">
-                  <button
-                    type="button"
-                    id="btn-answer-a"
-                    className={[
-                      'hand-card',
-                      'hand-card--left',
-                      pickedChoice === 'A' ? 'hand-card--picked' : '',
-                      pickedChoice === 'B' ? 'hand-card--dimmed' : '',
-                    ]
-                      .filter(Boolean)
-                      .join(' ')}
-                    onClick={() => {
-                      setSubmitting(false);
-                      setPickedChoice((prev) => (prev === 'A' ? null : 'A'));
-                    }}
-                  >
-                    <div className="hand-card-face hand-card-face--a">
-                      <span className="tcard-corner-idx tcard-corner-idx--tl">A</span>
-                      <span className="tcard-corner-idx tcard-corner-idx--br">A</span>
-                      <span className="hand-card-suit">A</span>
-                      <span className="hand-card-text">{activeTheme.choiceA}</span>
-                      <span className="hand-card-foot">選択肢 A</span>
-                    </div>
-                  </button>
-
-                  <button
-                    type="button"
-                    id="btn-answer-b"
-                    className={[
-                      'hand-card',
-                      'hand-card--right',
-                      pickedChoice === 'B' ? 'hand-card--picked' : '',
-                      pickedChoice === 'A' ? 'hand-card--dimmed' : '',
-                    ]
-                      .filter(Boolean)
-                      .join(' ')}
-                    onClick={() => {
-                      setSubmitting(false);
-                      setPickedChoice((prev) => (prev === 'B' ? null : 'B'));
-                    }}
-                  >
-                    <div className="hand-card-face hand-card-face--b">
-                      <span className="tcard-corner-idx tcard-corner-idx--tl">B</span>
-                      <span className="tcard-corner-idx tcard-corner-idx--br">B</span>
-                      <span className="hand-card-suit">B</span>
-                      <span className="hand-card-text">{activeTheme.choiceB}</span>
-                      <span className="hand-card-foot">選択肢 B</span>
-                    </div>
-                  </button>
-                </div>
-
-                <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  <button
-                    type="button"
-                    id="btn-confirm-hand-card"
-                    className={`btn btn-full btn-lg ${
-                      pickedChoice === 'A'
-                        ? 'btn-choice-a'
-                        : pickedChoice === 'B'
-                          ? 'btn-choice-b'
-                          : 'btn-primary'
-                    }`}
-                    disabled={submitting || !pickedChoice}
-                    onClick={handleSubmitChoice}
-                  >
-                    {submitting
-                      ? '送信中…'
-                      : pickedChoice
-                        ? `「${pickedChoice === 'A' ? activeTheme.choiceA : activeTheme.choiceB}」に決定して送る`
-                        : 'まず A か B をタップ！'}
-                  </button>
-                  {changingAnswer && (
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      style={{ alignSelf: 'center' }}
-                      onClick={() => {
-                        setChangingAnswer(false);
-                        setPickedChoice(null);
-                      }}
-                    >
-                      変更せずに戻る
-                    </button>
-                  )}
-                </div>
-              </div>
-            ) : (
-              <div className="wait-card wait-card--done" role="status">
-                <span className="wait-card-badge wait-card-badge--done">✅ 回答完了！ 今は操作不要</span>
-                <div className="secret-seal-circle" aria-hidden="true">🔒</div>
-                <strong className="wait-card-title">
-                  あなたの答えを秘密で送信しました（{activeTheme.answeredPlayerIds.length} / {round.responderIds.length}人）
-                </strong>
-                <p className="wait-card-desc">
-                  全員が答え終わるまでそのまま待機でOK！ 画面は隠されているので周囲に見られても安心です。
-                </p>
+              <div className="stage-bottom-cta">
                 <button
-                  type="button"
-                  id="btn-change-answer"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => {
-                    setSubmitting(false);
-                    setPickedChoice(myAnswer);
-                    setChangingAnswer(true);
-                  }}
+                  type="submit"
+                  id="btn-submit-choice-b"
+                  className="btn btn-choice-b btn-full btn-lg"
+                  disabled={submitting || !choiceBInput.trim()}
                 >
-                  答えを選び直す
+                  {submitting ? '送信中…' : '選択肢 B を決定 ▶'}
                 </button>
               </div>
-            )
+            </form>
           ) : (
-            <div className="phone-stage-stack">
-              <div className="choice-versus-row">
-                <div className="choice-versus-pill choice-versus-pill--a">
-                  <span className="choice-versus-letter">A</span>
-                  <strong>{activeTheme.choiceA}</strong>
-                </div>
-                <span className="choice-versus-vs">VS</span>
-                <div className="choice-versus-pill choice-versus-pill--b">
-                  <span className="choice-versus-letter">B</span>
-                  <strong>{activeTheme.choiceB}</strong>
-                </div>
+            <section className="wait-stage" role="status">
+              <div className="wait-card-float wait-card-float--b" aria-hidden="true">
+                <span>B</span>
               </div>
+              <h1 className="wait-stage-title">
+                {round.balancerName} が選択肢 B を作成中…
+              </h1>
+              <p className="wait-stage-sub">
+                「{activeTheme.themeText}」 ／ A：{activeTheme.choiceA}
+              </p>
+              {isResponder && (
+                <span className="wait-next-pill">次があなたの番です</span>
+              )}
+            </section>
+          )
+        )}
 
-              <div className="wait-card" role="status">
-                <span className="wait-card-badge">☕ 今は操作不要（待機中）</span>
-                <strong className="wait-card-title">
-                  ⏳ 回答者のみなさんが選んでいます（{activeTheme.answeredPlayerIds.length} / {round.responderIds.length}人）
-                </strong>
-                <p className="wait-card-desc">
-                  {activeThemeSlot === 1
-                    ? '全員が答え終わると、自動でお題2へ進みます。'
-                    : '全員が答え終わると、いよいよ推理タイムが始まります！'}
-                </p>
-              </div>
+        {/* ==================== THEME 1/2 ANSWER ==================== */}
+        {(roomState.phase === 'THEME1_ANSWER' || roomState.phase === 'THEME2_ANSWER') && (
+          <section className="stage-centered">
+            <div className="playmat-theme-title">
+              <span className="playmat-theme-kicker">お題 {activeThemeSlot}</span>
+              <h1 className="playmat-theme-heading">{activeTheme.themeText}</h1>
             </div>
-          )}
 
-          {/* Responder Live Status Chips */}
-          <div className="responder-progress-grid">
-            {responders.map((r) => {
-              const done = activeTheme.answeredPlayerIds.includes(r.id);
-              return (
-                <span key={r.id} className={`responder-chip ${done ? 'responder-chip--done' : ''}`}>
-                  <span>{r.name}</span>
-                  <span>{done ? '✓ 回答済み' : '考え中…'}</span>
-                </span>
-              );
-            })}
-          </div>
-        </section>
-      )}
+            {isResponder ? (
+              !hasAnswered || changingAnswer ? (
+                <div className="hand-stage hand-stage--focused">
+                  <div className="hand-fan" role="group" aria-label="選択肢AとBから選ぶ">
+                    <button
+                      type="button"
+                      id="btn-answer-a"
+                      className={[
+                        'hand-card',
+                        'hand-card--left',
+                        pickedChoice === 'A' ? 'hand-card--picked' : '',
+                        pickedChoice === 'B' ? 'hand-card--dimmed' : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' ')}
+                      onClick={() => {
+                        setSubmitting(false);
+                        setPickedChoice((prev) => (prev === 'A' ? null : 'A'));
+                      }}
+                    >
+                      <div className="hand-card-face hand-card-face--a">
+                        <span className="tcard-corner-idx tcard-corner-idx--tl">A</span>
+                        <span className="tcard-corner-idx tcard-corner-idx--br">A</span>
+                        <span className="hand-card-suit">A</span>
+                        <span className="hand-card-text">{activeTheme.choiceA}</span>
+                      </div>
+                    </button>
 
-      {/* ==================== STEP 4 & 5: REVEAL, ACT 1 VERDICT, & ACT 2 VERDICT ==================== */}
-      {(roomState.phase === 'REVEAL' ||
-        roomState.phase === 'CHALLENGER_VERDICT' ||
-        roomState.phase === 'ROUND_RESULT') && (
-        <section className="phone-stage-stack" style={{ alignItems: 'center' }}>
-          {/* Turn Banner during REVEAL */}
-          {roomState.phase === 'REVEAL' && (
-            canDeclare ? (
-              <div className="turn-prompt-banner turn-prompt-banner--a" style={{ width: '100%' }}>
-                👇 あなたの出番！ 下の「みんなの答え」から1人を選んで予想しよう
-              </div>
+                    <button
+                      type="button"
+                      id="btn-answer-b"
+                      className={[
+                        'hand-card',
+                        'hand-card--right',
+                        pickedChoice === 'B' ? 'hand-card--picked' : '',
+                        pickedChoice === 'A' ? 'hand-card--dimmed' : '',
+                      ]
+                        .filter(Boolean)
+                        .join(' ')}
+                      onClick={() => {
+                        setSubmitting(false);
+                        setPickedChoice((prev) => (prev === 'B' ? null : 'B'));
+                      }}
+                    >
+                      <div className="hand-card-face hand-card-face--b">
+                        <span className="tcard-corner-idx tcard-corner-idx--tl">B</span>
+                        <span className="tcard-corner-idx tcard-corner-idx--br">B</span>
+                        <span className="hand-card-suit">B</span>
+                        <span className="hand-card-text">{activeTheme.choiceB}</span>
+                      </div>
+                    </button>
+                  </div>
+
+                  <div className="hand-action-slot">
+                    {pickedChoice ? (
+                      <>
+                        <button
+                          type="button"
+                          id="btn-confirm-hand-card"
+                          className={`btn btn-full btn-lg ${
+                            pickedChoice === 'A' ? 'btn-choice-a' : 'btn-choice-b'
+                          }`}
+                          disabled={submitting}
+                          onClick={handleSubmitChoice}
+                        >
+                          {submitting
+                            ? '送信中…'
+                            : `「${pickedChoice === 'A' ? activeTheme.choiceA : activeTheme.choiceB}」に決定 ▶`}
+                        </button>
+                        {changingAnswer && (
+                          <button
+                            type="button"
+                            className="title-text-link"
+                            onClick={() => {
+                              setChangingAnswer(false);
+                              setPickedChoice(null);
+                            }}
+                          >
+                            戻る
+                          </button>
+                        )}
+                      </>
+                    ) : (
+                      <p className="wait-whisper">好きな方をタップ</p>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <div className="wait-stage" role="status">
+                  <div className="secret-seal-circle" aria-hidden="true">🔒</div>
+                  <h2 className="wait-stage-title">回答ロック完了</h2>
+                  <div className="progress-dots-row" aria-label="回答状況">
+                    {responders.map((r) => {
+                      const done = activeTheme.answeredPlayerIds.includes(r.id);
+                      return (
+                        <span
+                          key={r.id}
+                          className={`progress-dot ${done ? 'progress-dot--done' : ''}`}
+                          title={r.name}
+                        />
+                      );
+                    })}
+                  </div>
+                  <p className="wait-stage-sub">
+                    {activeTheme.answeredPlayerIds.length} / {round.responderIds.length} 人が回答済み
+                  </p>
+                  <button
+                    type="button"
+                    id="btn-change-answer"
+                    className="title-text-link"
+                    onClick={() => {
+                      setSubmitting(false);
+                      setPickedChoice(myAnswer);
+                      setChangingAnswer(true);
+                    }}
+                  >
+                    選び直す
+                  </button>
+                </div>
+              )
             ) : (
-              <div className="wait-inline-pill" role="status">
-                👀 観戦中（操作不要）：挑戦者「{round.challengerName}」が予想しています！
+              <div className="wait-stage" role="status">
+                <div className="choice-versus-row" style={{ width: '100%' }}>
+                  <div className="choice-versus-pill choice-versus-pill--a">
+                    <span className="choice-versus-letter">A</span>
+                    <strong>{activeTheme.choiceA}</strong>
+                  </div>
+                  <span className="choice-versus-vs">VS</span>
+                  <div className="choice-versus-pill choice-versus-pill--b">
+                    <span className="choice-versus-letter">B</span>
+                    <strong>{activeTheme.choiceB}</strong>
+                  </div>
+                </div>
+
+                <div className="big-counter">
+                  <span className="big-counter-num">{activeTheme.answeredPlayerIds.length}</span>
+                  <span className="big-counter-den">/ {round.responderIds.length}</span>
+                </div>
+
+                <div className="responder-progress-grid">
+                  {responders.map((r) => {
+                    const done = activeTheme.answeredPlayerIds.includes(r.id);
+                    return (
+                      <span
+                        key={r.id}
+                        className={`responder-chip ${done ? 'responder-chip--done' : ''}`}
+                      >
+                        <span>{done ? '✓' : '·'}</span>
+                        <span>{r.name}</span>
+                      </span>
+                    );
+                  })}
+                </div>
               </div>
-            )
-          )}
+            )}
+          </section>
+        )}
 
-          {roomState.phase === 'REVEAL' && (
-            <div
-              className={[
-                'streak-pill-banner',
-                round.streakCount >= 3 ? 'streak-pill-banner--hot' : '',
-              ]
-                .filter(Boolean)
-                .join(' ')}
-            >
-              {round.streakCount >= 3 ? '🔥 ' : ''}連続正解：{round.streakCount}問連続
-            </div>
-          )}
+        {/* ==================== REVEAL: CHALLENGER FAST VIEW / SPECTATOR SCALE ==================== */}
+        {roomState.phase === 'REVEAL' && (
+          <section className="phone-reveal-stage">
+            {canDeclare ? (
+              <>
+                <div className="mini-balance-bar" aria-label={`現在 A ${round.revealedCountA} 対 B ${round.revealedCountB}`}>
+                  <span className="mini-balance-count mini-balance-count--a">
+                    A {round.revealedCountA}
+                  </span>
+                  <div className="mini-balance-track">
+                    <div
+                      className="mini-balance-fill mini-balance-fill--a"
+                      style={{ width: `${fillAPct}%` }}
+                    />
+                    <div
+                      className="mini-balance-fill mini-balance-fill--b"
+                      style={{ width: `${fillBPct}%` }}
+                    />
+                    <span className="mini-balance-mid" aria-hidden="true">⚖</span>
+                  </div>
+                  <span className="mini-balance-count mini-balance-count--b">
+                    {round.revealedCountB} B
+                  </span>
+                </div>
 
-          <BalanceScale
-            countA={round.revealedCountA}
-            countB={round.revealedCountB}
-            targetHalfCount={round.targetHalfCount}
-            totalCards={round.totalCards}
-            allRevealed={roomState.phase === 'ROUND_RESULT'}
-            overweightPenaltyTarget={round.overweightPenaltyTarget}
-            lastRevealedChoice={lastRevealedCard?.actualChoice ?? null}
-            lastRevealedKey={round.lastRevealedCardId}
-            compact
-          />
+                {!pending && !selectedCard && (
+                  <p className="wait-whisper" style={{ padding: 0 }}>
+                    誰の答えから開くかタップ
+                  </p>
+                )}
+              </>
+            ) : (
+              <>
+                <BalanceScale
+                  countA={round.revealedCountA}
+                  countB={round.revealedCountB}
+                  targetHalfCount={round.targetHalfCount}
+                  totalCards={round.totalCards}
+                  allRevealed={false}
+                  overweightPenaltyTarget={round.overweightPenaltyTarget}
+                  lastRevealedChoice={lastRevealedCard?.actualChoice ?? null}
+                  lastRevealedKey={round.lastRevealedCardId}
+                  compact
+                />
+                {!pending && (
+                  <p className="wait-whisper" style={{ padding: 0 }}>
+                    {round.challengerName} が予想中…
+                  </p>
+                )}
+              </>
+            )}
 
-          {/* REVEAL: Drumroll Suspense */}
-          {roomState.phase === 'REVEAL' && pending && (
-            <div className="table-action-plaque">
-              <span className="tag tag--brass">🥁 答えをオープンしています…！</span>
-              <div style={{ fontWeight: 800 }}>
-                {pending.playerName} さん（お題{pending.slot}）
-              </div>
-              <span className={`tag ${pending.predictedChoice === 'A' ? 'tag--a' : 'tag--b'}`}>
-                予想：{pending.predictedChoice}「{getChoiceText(pending.slot, pending.predictedChoice)}」
-              </span>
-            </div>
-          )}
-
-          {/* REVEAL: Waiting Plaque for non-Challengers when a card is selected */}
-          {roomState.phase === 'REVEAL' &&
-            !pending &&
-            round.streakActive &&
-            selectedCard &&
-            selectedTheme &&
-            !canDeclare && (
+            {pending && (
               <div className="table-action-plaque">
-                <div style={{ fontSize: '0.96rem', fontWeight: 800 }}>
-                  {selectedCard.playerName} さん ／ お題{selectedCard.slot}「{selectedTheme.themeText}」
+                <span className="tag tag--brass">🥁 オープン中…</span>
+                <div style={{ fontWeight: 800 }}>
+                  {pending.playerName} さん（お題{pending.slot}）
+                </div>
+                <span className={`tag ${pending.predictedChoice === 'A' ? 'tag--a' : 'tag--b'}`}>
+                  予想：{pending.predictedChoice}「{getChoiceText(pending.slot, pending.predictedChoice)}」
+                </span>
+              </div>
+            )}
+
+            {!pending && round.streakActive && selectedCard && selectedTheme && !canDeclare && (
+              <div className="table-action-plaque">
+                <div style={{ fontSize: '0.94rem', fontWeight: 800 }}>
+                  {selectedCard.playerName} さん ／ お題{selectedCard.slot}
                 </div>
                 <p className="field-hint">
-                  ☕ 挑戦者「{round.challengerName}」が予想を宣言するのを待っています…
+                  {round.challengerName} の宣言待ち…
                 </p>
               </div>
             )}
 
-          {/* ACT 1: CHALLENGER VERDICT */}
-          {roomState.phase === 'CHALLENGER_VERDICT' && (
-            <ChallengerVerdictShowcase
-              round={round}
-              canProceed={canRevealRemaining}
-              onProceedToBalancer={() => {
-                if (submitting) return;
-                setSubmitting(true);
-                onRevealAllRemaining();
-              }}
+            {renderAnswersGrids()}
+          </section>
+        )}
+
+        {/* ==================== ACT 1 & ACT 2 VERDICT (Focused Celebration) ==================== */}
+        {(roomState.phase === 'CHALLENGER_VERDICT' || roomState.phase === 'ROUND_RESULT') && (
+          <section className="phone-reveal-stage">
+            <BalanceScale
+              countA={round.revealedCountA}
+              countB={round.revealedCountB}
+              targetHalfCount={round.targetHalfCount}
+              totalCards={round.totalCards}
+              allRevealed={roomState.phase === 'ROUND_RESULT'}
+              overweightPenaltyTarget={round.overweightPenaltyTarget}
+              lastRevealedChoice={lastRevealedCard?.actualChoice ?? null}
+              lastRevealedKey={round.lastRevealedCardId}
               compact
             />
-          )}
 
-          {/* ACT 2: BALANCER 50:50 VERDICT */}
-          {roomState.phase === 'ROUND_RESULT' && (
-            <BalancerVerdictShowcase
-              round={round}
-              isHost={isHost}
-              isFinalRound={isFinalRound}
-              onNextRound={() => {
-                if (submitting) return;
-                setSubmitting(true);
-                onNextRound();
-              }}
-              compact
-            />
-          )}
+            {roomState.phase === 'CHALLENGER_VERDICT' && (
+              <ChallengerVerdictShowcase
+                round={round}
+                canProceed={canRevealRemaining}
+                onProceedToBalancer={() => {
+                  if (submitting) return;
+                  setSubmitting(true);
+                  onRevealAllRemaining();
+                }}
+                compact
+              />
+            )}
 
-          {/* Theme 1 & 2 Answers Grid */}
-          {[
-            { slot: 1 as const, theme: round.theme1, answers: theme1Answers },
-            { slot: 2 as const, theme: round.theme2, answers: theme2Answers },
-          ].map(({ slot, theme, answers }) => (
-            <div key={slot} style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 6 }}>
-                <span style={{ fontSize: '0.86rem', fontWeight: 800 }}>
-                  お題{slot}：{theme.themeText}
-                </span>
-                <div style={{ display: 'flex', gap: 6 }}>
-                  <span className="tag tag--a">A: {theme.choiceA}</span>
-                  <span className="tag tag--b">B: {theme.choiceB}</span>
-                </div>
-              </div>
+            {roomState.phase === 'ROUND_RESULT' && (
+              <BalancerVerdictShowcase
+                round={round}
+                isHost={isHost}
+                isFinalRound={isFinalRound}
+                onNextRound={() => {
+                  if (submitting) return;
+                  setSubmitting(true);
+                  onNextRound();
+                }}
+                compact
+              />
+            )}
 
-              <div className="gm-zone-cards" style={{ gap: 12 }}>
-                {answers.map((card, idx) => {
-                  const isSuspense = pending?.cardId === card.cardId;
-                  const isSelected = !isSuspense && round.selectedCardId === card.cardId;
-                  const interactive =
-                    !card.revealed &&
-                    !pending &&
-                    ((roomState.phase === 'REVEAL' && round.streakActive && canDeclare) ||
-                      (roomState.phase === 'CHALLENGER_VERDICT' && canRevealRemaining));
-                  return (
-                    <TabletopCard
-                      key={card.cardId}
-                      card={card}
-                      choiceAText={theme.choiceA ?? 'A'}
-                      choiceBText={theme.choiceB ?? 'B'}
-                      isSelected={isSelected}
-                      isSuspense={isSuspense}
-                      interactive={interactive}
-                      tiltDeg={PHONE_TILTS[(slot * 2 + idx) % PHONE_TILTS.length]}
-                      compact
-                      onClick={() => handlePhoneAnswerClick(card)}
-                    />
-                  );
-                })}
-              </div>
-            </div>
-          ))}
-        </section>
-      )}
+            <button
+              type="button"
+              className="verdict-cards-toggle"
+              onClick={() => setShowCardsInVerdict((v) => !v)}
+            >
+              {showCardsInVerdict
+                ? 'みんなの答えを閉じる ▴'
+                : `みんなの答えを見る（全${round.totalCards}個） ▾`}
+            </button>
+
+            {showCardsInVerdict && renderAnswersGrids()}
+          </section>
+        )}
+      </div>
 
       {/* REVEAL: Sticky Bottom Declaration Dock for Challenger */}
       {showDeclareDock && selectedCard && selectedTheme && (
@@ -864,7 +838,7 @@ export const PlayerGameView: React.FC<PlayerGameViewProps> = ({
                 onDeclareAndFlip(selectedCard.cardId, 'A');
               }}
             >
-              {submitting ? '送信中…' : `A「${selectedTheme.choiceA}」と予想して開く！`}
+              {submitting ? '送信中…' : `A「${selectedTheme.choiceA}」と予想！`}
             </button>
             <button
               type="button"
@@ -877,7 +851,7 @@ export const PlayerGameView: React.FC<PlayerGameViewProps> = ({
                 onDeclareAndFlip(selectedCard.cardId, 'B');
               }}
             >
-              {submitting ? '送信中…' : `B「${selectedTheme.choiceB}」と予想して開く！`}
+              {submitting ? '送信中…' : `B「${selectedTheme.choiceB}」と予想！`}
             </button>
           </div>
         </div>

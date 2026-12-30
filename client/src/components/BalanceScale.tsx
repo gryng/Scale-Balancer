@@ -12,6 +12,8 @@ interface BalanceScaleProps {
   lastRevealedChoice?: ChoiceKey | null;
   lastRevealedKey?: string | null;
   compact?: boolean;
+  hideBadges?: boolean;
+  hero?: boolean;
 }
 
 interface WeightDropSlot {
@@ -40,6 +42,8 @@ export const BalanceScale: React.FC<BalanceScaleProps> = ({
   allRevealed,
   overweightPenaltyTarget = null,
   compact = false,
+  hideBadges = false,
+  hero = false,
 }) => {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const badgeARef = useRef<HTMLDivElement | null>(null);
@@ -614,7 +618,7 @@ export const BalanceScale: React.FC<BalanceScaleProps> = ({
         container.removeChild(renderer.domElement);
       }
     };
-  }, [compact]);
+  }, [compact, hero]);
 
   const isBalanced = allRevealed && countA === countB;
   const isOverweight = allRevealed && overweightPenaltyTarget !== null;
@@ -622,30 +626,40 @@ export const BalanceScale: React.FC<BalanceScaleProps> = ({
   return (
     <div className={`scale-stage ${compact ? 'scale-stage--compact' : ''}`}>
       <div
-        className={`scale-3d-canvas-wrap ${compact ? 'scale-3d-canvas-wrap--compact' : ''}`}
+        className={[
+          'scale-3d-canvas-wrap',
+          compact ? 'scale-3d-canvas-wrap--compact' : '',
+          hero ? 'scale-3d-canvas-wrap--hero' : '',
+        ]
+          .filter(Boolean)
+          .join(' ')}
         role="img"
         aria-label={`3D天秤：A皿 ${countA}枚、B皿 ${countB}枚`}
       >
         <div ref={mountRef} className="scale-3d-mount" />
 
-        {/* Big Crisp Numbers Pinned Directly onto Each 3D Pan! */}
-        <div
-          ref={badgeARef}
-          className={`pan-count-badge pan-count-badge--a ${compact ? 'pan-count-badge--compact' : ''}`}
-          aria-hidden="true"
-        >
-          <span className="pan-count-letter">A</span>
-          <span className="pan-count-num">{countA}</span>
-        </div>
+        {!hideBadges && (
+          <>
+            {/* Big Crisp Numbers Pinned Directly onto Each 3D Pan! */}
+            <div
+              ref={badgeARef}
+              className={`pan-count-badge pan-count-badge--a ${compact ? 'pan-count-badge--compact' : ''}`}
+              aria-hidden="true"
+            >
+              <span className="pan-count-letter">A</span>
+              <span className="pan-count-num">{countA}</span>
+            </div>
 
-        <div
-          ref={badgeBRef}
-          className={`pan-count-badge pan-count-badge--b ${compact ? 'pan-count-badge--compact' : ''}`}
-          aria-hidden="true"
-        >
-          <span className="pan-count-letter">B</span>
-          <span className="pan-count-num">{countB}</span>
-        </div>
+            <div
+              ref={badgeBRef}
+              className={`pan-count-badge pan-count-badge--b ${compact ? 'pan-count-badge--compact' : ''}`}
+              aria-hidden="true"
+            >
+              <span className="pan-count-letter">B</span>
+              <span className="pan-count-num">{countB}</span>
+            </div>
+          </>
+        )}
       </div>
 
       {/* Only show crisp equilibrium / overweight verdict seal when round finishes */}

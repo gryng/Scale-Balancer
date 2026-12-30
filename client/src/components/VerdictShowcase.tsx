@@ -184,26 +184,19 @@ export const ChallengerVerdictShowcase: React.FC<ChallengerVerdictShowcaseProps>
         />
 
         {canProceed ? (
-          <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <button
-              type="button"
-              id="btn-proceed-balancer-verdict"
-              className="btn btn-primary btn-full btn-lg"
-              onClick={onProceedToBalancer}
-            >
-              {unrevealedCount > 0
-                ? `残り${unrevealedCount}人の答えを開いて、調整師の審判へ！`
-                : '⚖ 調整師の50:50審判を見る！'}
-            </button>
-            {unrevealedCount > 0 && (
-              <span style={{ fontSize: '0.74rem', color: 'var(--ink-secondary)', fontWeight: 700 }}>
-                ※ 伏せられた答えを1つずつタップして開くこともできます
-              </span>
-            )}
-          </div>
+          <button
+            type="button"
+            id="btn-proceed-balancer-verdict"
+            className="btn btn-primary btn-full btn-lg"
+            onClick={onProceedToBalancer}
+          >
+            {unrevealedCount > 0
+              ? `残りを開いて 50:50 審判へ ▶`
+              : '調整師の 50:50 審判へ ▶'}
+          </button>
         ) : (
-          <p className="field-hint" style={{ fontWeight: 700 }}>
-            ☕ 操作不要：次は調整師（{round.balancerName}）の50:50審判へ進みます…
+          <p className="wait-whisper" style={{ padding: 0 }}>
+            次は調整師の 50:50 審判…
           </p>
         )}
       </div>
