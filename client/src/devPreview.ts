@@ -7,6 +7,7 @@ export type PreviewScene =
   | 'gm_intro'
   | 'gm_theme_answer'
   | 'gm_reveal'
+  | 'gm_suspense_hot'
   | 'gm_miss'
   | 'gm_perfect'
   | 'gm_balanced'
@@ -19,6 +20,7 @@ export type PreviewScene =
   | 'player_balancer'
   | 'player_answer'
   | 'player_challenger'
+  | 'player_suspense_hot'
   | 'player_verdict'
   | 'results';
 
@@ -319,6 +321,77 @@ export function buildDevPreview(scene: PreviewScene): {
   gm.declareAndFlipCard('s1', 'DEMO', `t1:${p3Id}`, 'A');
   gm.declareAndFlipCard('s1', 'DEMO', `t1:${p5Id}`, 'B');
   gm.declareAndFlipCard('s1', 'DEMO', `t1:${p4Id}`, 'A');
+
+  if (scene === 'gm_suspense_hot' || scene === 'player_suspense_hot') {
+    gm.destroy();
+    const hotGm = new GameManager(
+      { onRoomUpdate: () => {}, onSoundCue: () => {} },
+      { revealSuspenseMs: 1050 }
+    );
+    hotGm.createRoom('host-gm', 'GM', 'monitor', { cycles: 1, balancerPoints: 3 }, 'DEMO');
+    const hp1 = hotGm.joinRoom('s1', 'DEMO', 'アリス');
+    hotGm.joinRoom('s2', 'DEMO', 'ボブ');
+    const hp3 = hotGm.joinRoom('s3', 'DEMO', 'チャーリー');
+    const hp4 = hotGm.joinRoom('s4', 'DEMO', 'デイブ');
+    const hp5 = hotGm.joinRoom('s5', 'DEMO', 'エヴァ');
+    const h3 = hp3.ok ? hp3.playerId : '';
+    const h4 = hp4.ok ? hp4.playerId : '';
+    const h5 = hp5.ok ? hp5.playerId : '';
+
+    hotGm.startGame('host-gm', 'DEMO');
+    hotGm.proceedFromIntro('s1', 'DEMO');
+    hotGm.submitChallengerChoice('s1', 'DEMO', '好きな色', '黒');
+    hotGm.submitBalancerChoice('s2', 'DEMO', '青');
+    hotGm.submitAnswer('s3', 'DEMO', 'A');
+    hotGm.submitAnswer('s4', 'DEMO', 'A');
+    hotGm.submitAnswer('s5', 'DEMO', 'B');
+    hotGm.submitChallengerChoice('s1', 'DEMO', '休みができたら何がしたい？', '旅行');
+    hotGm.submitBalancerChoice('s2', 'DEMO', '爆睡');
+    hotGm.submitAnswer('s3', 'DEMO', 'A');
+    hotGm.submitAnswer('s4', 'DEMO', 'B');
+    hotGm.submitAnswer('s5', 'DEMO', 'B');
+
+    hotGm.declareAndFlipCard('s1', 'DEMO', `t1:${h3}`, 'A');
+    hotGm.flushPendingReveal('DEMO');
+    hotGm.declareAndFlipCard('s1', 'DEMO', `t1:${h5}`, 'B');
+    hotGm.flushPendingReveal('DEMO');
+    hotGm.declareAndFlipCard('s1', 'DEMO', `t1:${h4}`, 'A');
+    hotGm.flushPendingReveal('DEMO');
+
+    // 4th card in active suspense (streakBefore: 3 -> durationMs: 2950!)
+    hotGm.declareAndFlipCard('s1', 'DEMO', `t2:${h4}`, 'A');
+    const roomState = hotGm.getPublicState('DEMO')!;
+    const playerId = hp1.ok ? hp1.playerId : null;
+    const personal = playerId ? hotGm.getPersonalState('DEMO', playerId) : null;
+    hotGm.destroy();
+
+    if (scene === 'player_suspense_hot') {
+      return {
+        session: {
+          roomCode: 'DEMO',
+          role: 'player',
+          playerId,
+          playerName: 'アリス',
+          token: 'demo',
+          isHost: false,
+        },
+        roomState,
+        personal,
+      };
+    }
+    return {
+      session: {
+        roomCode: 'DEMO',
+        role: 'monitor',
+        playerId: null,
+        playerName: 'ゲームマスター',
+        token: 'demo',
+        isHost: true,
+      },
+      roomState,
+      personal: null,
+    };
+  }
 
   if (scene === 'gm_reveal') {
     gm.selectCard('s1', 'DEMO', `t2:${p4Id}`);

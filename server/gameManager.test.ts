@@ -316,3 +316,56 @@ test('hostRole player cannot hijack other roles turns, while hostRole monitor ca
   gm.destroy();
 });
 
+test('reveal suspense duration strictly escalates with streak and peaks at 3400ms on match point', () => {
+  const { gm } = createTestHarness(1050);
+  gm.createRoom('host-gm', 'GM', 'monitor', { cycles: 1, balancerPoints: 3 }, 'DOKI');
+  const code = 'DOKI';
+
+  const p1 = gm.joinRoom('s1', code, 'P1');
+  const p2 = gm.joinRoom('s2', code, 'P2');
+  const p3 = gm.joinRoom('s3', code, 'P3');
+  const p4 = gm.joinRoom('s4', code, 'P4');
+  const p5 = gm.joinRoom('s5', code, 'P5');
+  assert.ok(p1.ok && p2.ok && p3.ok && p4.ok && p5.ok);
+
+  assert.equal(gm.startGame('host-gm', code).ok, true);
+  assert.equal(gm.proceedFromIntro('s1', code).ok, true);
+  assert.equal(gm.submitChallengerChoice('s1', code, 'T1', 'A1').ok, true);
+  assert.equal(gm.submitBalancerChoice('s2', code, 'B1').ok, true);
+  assert.equal(gm.submitAnswer('s3', code, 'A').ok, true);
+  assert.equal(gm.submitAnswer('s4', code, 'A').ok, true);
+  assert.equal(gm.submitAnswer('s5', code, 'B').ok, true);
+
+  assert.equal(gm.submitChallengerChoice('s1', code, 'T2', 'A2').ok, true);
+  assert.equal(gm.submitBalancerChoice('s2', code, 'B2').ok, true);
+  assert.equal(gm.submitAnswer('s3', code, 'A').ok, true);
+  assert.equal(gm.submitAnswer('s4', code, 'B').ok, true);
+  assert.equal(gm.submitAnswer('s5', code, 'B').ok, true);
+
+  const sequence: Array<[string, 'A' | 'B', number]> = [
+    [`t1:${p3.playerId}`, 'A', 1350],
+    [`t1:${p4.playerId}`, 'A', 1850],
+    [`t1:${p5.playerId}`, 'B', 2450],
+    [`t2:${p3.playerId}`, 'A', 2950],
+    [`t2:${p4.playerId}`, 'B', 3130],
+    [`t2:${p5.playerId}`, 'B', 3400], // final card match point
+  ];
+
+  let prev = 0;
+  for (const [cardId, guess, expectedMs] of sequence) {
+    assert.equal(gm.declareAndFlipCard('s1', code, cardId, guess).ok, true);
+    const pending = gm.getPublicState(code)!.round!.pendingReveal;
+    assert.ok(pending, `Expected pendingReveal for ${cardId}`);
+    assert.equal(pending.durationMs, expectedMs);
+    assert.ok(pending.durationMs > prev);
+    prev = pending.durationMs;
+    assert.equal(gm.flushPendingReveal(code), true);
+  }
+
+  assert.equal(gm.getPublicState(code)!.phase, 'CHALLENGER_VERDICT');
+  assert.equal(gm.getPublicState(code)!.round!.challengerVerdict?.outcome, 'PERFECT');
+
+  gm.destroy();
+});
+
+

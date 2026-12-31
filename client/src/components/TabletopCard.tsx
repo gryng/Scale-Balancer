@@ -7,6 +7,9 @@ interface TabletopCardProps {
   choiceBText: string;
   isSelected?: boolean;
   isSuspense?: boolean;
+  suspenseTier?: 0 | 1 | 2 | 3;
+  suspenseDurationMs?: number;
+  justRevealed?: boolean;
   interactive?: boolean;
   tiltDeg?: number;
   compact?: boolean;
@@ -19,6 +22,9 @@ export const TabletopCard: React.FC<TabletopCardProps> = ({
   choiceBText,
   isSelected = false,
   isSuspense = false,
+  suspenseTier = 0,
+  suspenseDurationMs,
+  justRevealed = false,
   interactive = false,
   tiltDeg = 0,
   compact = false,
@@ -34,9 +40,19 @@ export const TabletopCard: React.FC<TabletopCardProps> = ({
     interactive ? 'tcard-scene--interactive' : '',
     isSelected ? 'tcard-scene--selected' : '',
     isSuspense ? 'tcard-scene--suspense' : '',
+    isSuspense ? `tcard-scene--tier-${suspenseTier}` : '',
+    justRevealed ? 'tcard-scene--just-revealed' : '',
   ]
     .filter(Boolean)
     .join(' ');
+
+  const cardStyle: React.CSSProperties = {
+    transform: !isSelected && !isSuspense ? `rotate(${tiltDeg}deg)` : undefined,
+    opacity: 1,
+    ...(isSuspense && suspenseDurationMs
+      ? ({ '--suspense-dur': `${suspenseDurationMs}ms` } as React.CSSProperties)
+      : {}),
+  };
 
   return (
     <button
@@ -44,10 +60,7 @@ export const TabletopCard: React.FC<TabletopCardProps> = ({
       className={sceneClasses}
       disabled={!interactive}
       onClick={onClick}
-      style={{
-        transform: !isSelected && !isSuspense ? `rotate(${tiltDeg}deg)` : undefined,
-        opacity: 1,
-      }}
+      style={cardStyle}
       aria-label={`${card.playerName} お題${card.slot} ${
         card.revealed && actualChoice ? `${actualChoice} ${choiceLabel}` : '伏せられた答え'
       }`}

@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { ChoiceKey, PublicCard, PublicRoomState } from '../../../shared/types';
 import { getPhaseGuide } from '../utils/gameFlow';
 import { BalanceScale } from './BalanceScale';
+import { RevealSuspenseOverlay } from './RevealSuspenseOverlay';
 import { TabletopCard } from './TabletopCard';
 import { BalancerVerdictShowcase, ChallengerVerdictShowcase } from './VerdictShowcase';
 
@@ -31,6 +32,27 @@ export const GMMonitorView: React.FC<GMMonitorViewProps> = ({
   onNextRound,
 }) => {
   const round = roomState.round;
+  const [justCorrectStreak, setJustCorrectStreak] = useState<number | null>(null);
+  const lastRevealedId = round?.lastRevealedCardId ?? null;
+  const lastRevealedIsCorrect =
+    lastRevealedId && round
+      ? round.cards.find((c) => c.cardId === lastRevealedId)?.isCorrect ?? null
+      : null;
+
+  useEffect(() => {
+    if (
+      roomState.phase !== 'REVEAL' ||
+      !lastRevealedId ||
+      lastRevealedIsCorrect !== true ||
+      !round?.streakCount
+    ) {
+      return;
+    }
+    setJustCorrectStreak(round.streakCount);
+    const t = setTimeout(() => setJustCorrectStreak(null), 1300);
+    return () => clearTimeout(t);
+  }, [roomState.phase, lastRevealedId, lastRevealedIsCorrect, round?.streakCount]);
+
   if (!round) return null;
 
   const responders = roomState.players.filter((p) => round.responderIds.includes(p.id));
@@ -51,6 +73,18 @@ export const GMMonitorView: React.FC<GMMonitorViewProps> = ({
   const theme1Answers = round.cards.filter((c) => c.slot === 1);
   const theme2Answers = round.cards.filter((c) => c.slot === 2);
   const pending = round.pendingReveal;
+  const pendingTheme =
+    pending?.slot === 1 ? round.theme1 : pending?.slot === 2 ? round.theme2 : null;
+  const isMatchPoint = Boolean(
+    pending &&
+      round.cards.filter((c) => !c.revealed).length === 1 &&
+      pending.streakBefore > 0
+  );
+  const suspenseTier: 0 | 1 | 2 | 3 = pending
+    ? isMatchPoint || pending.streakBefore >= 3
+      ? 3
+      : (Math.min(pending.streakBefore, 2) as 0 | 1 | 2)
+    : 0;
 
   const selectedCard: PublicCard | null =
     round.selectedCardId
@@ -123,6 +157,13 @@ export const GMMonitorView: React.FC<GMMonitorViewProps> = ({
                 choiceBText={themeObj.choiceB ?? 'B'}
                 isSelected={isSelected}
                 isSuspense={isSuspense}
+                suspenseTier={isSuspense ? suspenseTier : 0}
+                suspenseDurationMs={isSuspense ? pending?.durationMs : undefined}
+                justRevealed={
+                  card.revealed &&
+                  round.lastRevealedCardId === card.cardId &&
+                  roomState.phase === 'REVEAL'
+                }
                 interactive={interactive}
                 tiltDeg={tilt}
                 onClick={() => handleAnswerTileClick(card)}
@@ -397,22 +438,16 @@ export const GMMonitorView: React.FC<GMMonitorViewProps> = ({
                 lastRevealedKey={round.lastRevealedCardId}
               />
 
-              {/* REVEAL: Drumroll Suspense */}
-              {roomState.phase === 'REVEAL' && pending && (
-                <div className="table-action-plaque" role="status" aria-live="polite">
-                  <span className="tag tag--brass">🥁 答えをオープンしています…！</span>
-                  <div style={{ fontSize: '1.06rem', fontWeight: 800 }}>
-                    {pending.playerName} さん（お題{pending.slot}）
-                  </div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <span style={{ fontSize: '0.82rem', fontWeight: 700 }}>挑戦者の予想：</span>
-                    <span
-                      className={`tag ${pending.predictedChoice === 'A' ? 'tag--a' : 'tag--b'}`}
-                      style={{ fontSize: '0.92rem', padding: '5px 14px' }}
-                    >
-                      {pending.predictedChoice}「{getChoiceText(pending.slot, pending.predictedChoice)}」
-                    </span>
-                  </div>
+              {/* REVEAL: Brief Correct-Streak Payoff Burst */}
+              {roomState.phase === 'REVEAL' && !pending && justCorrectStreak !== null && (
+                <div
+                  className={`correct-payoff-toast ${
+                    justCorrectStreak >= 3 ? 'correct-payoff-toast--hot' : ''
+                  }`}
+                  role="status"
+                  aria-live="polite"
+                >
+                  ✨ 正解！！ {justCorrectStreak}問連続！
                 </div>
               )}
 
@@ -483,6 +518,17 @@ export const GMMonitorView: React.FC<GMMonitorViewProps> = ({
           </div>
         )}
       </div>
+
+      {/* Escalating 3D Peel-Tease-Hold Suspense Spotlight */}
+      {roomState.phase === 'REVEAL' && pending && (
+        <RevealSuspenseOverlay
+          pending={pending}
+          themeText={pendingTheme?.themeText ?? ''}
+          predictedText={getChoiceText(pending.slot, pending.predictedChoice)}
+          isMatchPoint={isMatchPoint}
+          isHost={isHost}
+        />
+      )}
     </main>
   );
 };

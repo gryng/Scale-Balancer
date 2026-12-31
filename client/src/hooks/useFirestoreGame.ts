@@ -18,6 +18,27 @@ import {
   SoundCue,
 } from '../../../shared/types';
 import { db, ensureAnonymousAuth } from '../network/firebase';
+import { SoundCueMeta } from './useSound';
+
+function extractSoundMeta(
+  state: PublicRoomState | null | undefined,
+  cue: SoundCue
+): SoundCueMeta | undefined {
+  const round = state?.round;
+  if (!round) return undefined;
+  if (cue === 'reveal_drumroll' && round.pendingReveal) {
+    const unrevealedCount = round.cards.filter((c) => !c.revealed).length;
+    return {
+      streakBefore: round.pendingReveal.streakBefore,
+      durationMs: round.pendingReveal.durationMs,
+      isMatchPoint: unrevealedCount === 1 && round.pendingReveal.streakBefore > 0,
+    };
+  }
+  if (cue === 'card_correct') {
+    return { streakCount: round.streakCount };
+  }
+  return undefined;
+}
 
 export interface SessionInfo {
   roomCode: string;
@@ -137,7 +158,7 @@ function formatFirestoreError(err: unknown, fallback: string): string {
   return fallback;
 }
 
-export function useFirestoreGame(onSoundCue: (cue: SoundCue) => void) {
+export function useFirestoreGame(onSoundCue: (cue: SoundCue, meta?: SoundCueMeta) => void) {
   const gmRef = useRef<GameManager | null>(null);
   const uidRef = useRef<string | null>(null);
   const unsubActionsRef = useRef<Unsubscribe | null>(null);
@@ -324,8 +345,8 @@ export function useFirestoreGame(onSoundCue: (cue: SoundCue) => void) {
               });
             }
           },
-          onSoundCue: (_code, cue) => {
-            onSoundCueRef.current(cue);
+          onSoundCue: (code, cue) => {
+            onSoundCueRef.current(cue, extractSoundMeta(gm.getPublicState(code), cue));
             soundCueSeqRef.current += 1;
             latestSoundCueRef.current = { id: soundCueSeqRef.current, cue };
           },
@@ -610,7 +631,10 @@ export function useFirestoreGame(onSoundCue: (cue: SoundCue) => void) {
 
             if (data.soundCue && data.soundCue.id > lastPlayedSoundIdRef.current) {
               lastPlayedSoundIdRef.current = data.soundCue.id;
-              onSoundCueRef.current(data.soundCue.cue);
+              onSoundCueRef.current(
+                data.soundCue.cue,
+                extractSoundMeta(data.state, data.soundCue.cue)
+              );
             }
           },
           (err) => {

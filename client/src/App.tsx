@@ -23,6 +23,7 @@ function parseUrlParams(): {
     'gm_intro',
     'gm_theme_answer',
     'gm_reveal',
+    'gm_suspense_hot',
     'gm_miss',
     'gm_perfect',
     'gm_balanced',
@@ -35,6 +36,7 @@ function parseUrlParams(): {
     'player_balancer',
     'player_answer',
     'player_challenger',
+    'player_suspense_hot',
     'player_verdict',
     'results',
   ];

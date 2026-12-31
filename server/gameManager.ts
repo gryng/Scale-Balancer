@@ -737,10 +737,23 @@ export class GameManager {
       return { ok: false, error: 'そのカードはすでに開封されています。' };
     }
 
-    const suspenseMs =
-      this.revealSuspenseMs <= 0
-        ? 0
-        : this.revealSuspenseMs + Math.min(350, room.round.streakCount * 80);
+    const unrevealedCount = room.round.cards.filter((c) => !c.revealed).length;
+    const isPerfectMatchPoint = unrevealedCount === 1 && room.round.streakCount > 0;
+    let suspenseMs = 0;
+    if (this.revealSuspenseMs > 0) {
+      const streak = room.round.streakCount;
+      if (isPerfectMatchPoint) {
+        suspenseMs = 3400;
+      } else if (streak === 0) {
+        suspenseMs = 1350;
+      } else if (streak === 1) {
+        suspenseMs = 1850;
+      } else if (streak === 2) {
+        suspenseMs = 2450;
+      } else {
+        suspenseMs = Math.min(3400, 2950 + (streak - 3) * 180);
+      }
+    }
 
     if (suspenseMs === 0) {
       this.resolveCardFlip(room, card.cardId, predictedChoice);
