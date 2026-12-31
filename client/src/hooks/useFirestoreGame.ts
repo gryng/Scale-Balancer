@@ -26,12 +26,43 @@ function extractSoundMeta(
 ): SoundCueMeta | undefined {
   const round = state?.round;
   if (!round) return undefined;
-  if (cue === 'reveal_drumroll' && round.pendingReveal) {
-    const unrevealedCount = round.cards.filter((c) => !c.revealed).length;
+  if (cue === 'reveal_drumroll') {
+    if (round.pendingReveal) {
+      const unrevealedCount = round.cards.filter((c) => !c.revealed).length;
+      return {
+        streakBefore: round.pendingReveal.streakBefore,
+        durationMs: round.pendingReveal.durationMs,
+        isMatchPoint: unrevealedCount === 1 && round.pendingReveal.streakBefore > 0,
+      };
+    }
+    if (round.remainingReveal) {
+      const unrevealedCount = round.cards.filter((c) => !c.revealed).length;
+      const isFinalReach = round.remainingReveal.tension === 'reach' && unrevealedCount === 1;
+      return {
+        streakBefore: isFinalReach
+          ? 3
+          : round.remainingReveal.tension === 'overweight'
+            ? 2
+            : 1,
+        durationMs: round.remainingReveal.durationMs,
+        isMatchPoint: isFinalReach,
+      };
+    }
+  }
+  if (cue === 'card_select' && round.remainingReveal) {
     return {
-      streakBefore: round.pendingReveal.streakBefore,
-      durationMs: round.pendingReveal.durationMs,
-      isMatchPoint: unrevealedCount === 1 && round.pendingReveal.streakBefore > 0,
+      remainingStepIndex: round.remainingReveal.stepIndex,
+      remainingTotalSteps: round.remainingReveal.totalSteps,
+      remainingTension: round.remainingReveal.tension,
+    };
+  }
+  if (cue === 'reveal_remaining') {
+    const lastCard = round.cards.find((c) => c.cardId === round.lastRevealedCardId);
+    return {
+      remainingStepIndex: round.remainingReveal?.stepIndex ?? 1,
+      remainingTotalSteps: round.remainingReveal?.totalSteps ?? 1,
+      remainingTension: round.remainingReveal?.tension,
+      lastChoice: lastCard?.actualChoice ?? null,
     };
   }
   if (cue === 'card_correct') {

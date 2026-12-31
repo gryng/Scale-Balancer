@@ -19,7 +19,7 @@ export function getPhaseGuide(roomState: PublicRoomState): PhaseGuide {
     case 'ROUND_INTRO':
       return { stageLabel: '役職発表', accent: 'brass' };
     case 'THEME1_CHALLENGER':
-      return { stageLabel: 'お題 1', accent: 'a' };
+      return { stageLabel: '秘密のお題づくり', accent: 'brass' };
     case 'THEME1_BALANCER':
       return { stageLabel: 'お題 1', accent: 'b' };
     case 'THEME1_ANSWER':
@@ -33,7 +33,9 @@ export function getPhaseGuide(roomState: PublicRoomState): PhaseGuide {
     case 'REVEAL':
       return { stageLabel: '推理タイム', accent: 'a' };
     case 'CHALLENGER_VERDICT':
-      return { stageLabel: '挑戦者の結果', accent: 'a' };
+      return round.remainingReveal
+        ? { stageLabel: '50:50 開封中', accent: 'b' }
+        : { stageLabel: '挑戦者の結果', accent: 'a' };
     case 'ROUND_RESULT':
       return {
         stageLabel: '結果発表',

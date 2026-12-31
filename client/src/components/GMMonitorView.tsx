@@ -4,7 +4,11 @@ import { getPhaseGuide } from '../utils/gameFlow';
 import { BalanceScale } from './BalanceScale';
 import { RevealSuspenseOverlay } from './RevealSuspenseOverlay';
 import { TabletopCard } from './TabletopCard';
-import { BalancerVerdictShowcase, ChallengerVerdictShowcase } from './VerdictShowcase';
+import {
+  BalancerVerdictShowcase,
+  ChallengerVerdictShowcase,
+  RemainingRevealBanner,
+} from './VerdictShowcase';
 
 interface GMMonitorViewProps {
   roomState: PublicRoomState;
@@ -72,18 +76,26 @@ export const GMMonitorView: React.FC<GMMonitorViewProps> = ({
 
   const theme1Answers = round.cards.filter((c) => c.slot === 1);
   const theme2Answers = round.cards.filter((c) => c.slot === 2);
+  const unrevealedCount = round.cards.filter((c) => !c.revealed).length;
   const pending = round.pendingReveal;
   const pendingTheme =
     pending?.slot === 1 ? round.theme1 : pending?.slot === 2 ? round.theme2 : null;
   const isMatchPoint = Boolean(
-    pending &&
-      round.cards.filter((c) => !c.revealed).length === 1 &&
-      pending.streakBefore > 0
+    pending && unrevealedCount === 1 && pending.streakBefore > 0
   );
   const suspenseTier: 0 | 1 | 2 | 3 = pending
     ? isMatchPoint || pending.streakBefore >= 3
       ? 3
       : (Math.min(pending.streakBefore, 2) as 0 | 1 | 2)
+    : 0;
+
+  const remainingReveal = round.remainingReveal;
+  const remainingTier: 0 | 1 | 2 | 3 = remainingReveal
+    ? remainingReveal.tension === 'reach' || remainingReveal.tension === 'overweight'
+      ? 3
+      : remainingReveal.tension === 'normal'
+        ? 1
+        : 0
     : 0;
 
   const selectedCard: PublicCard | null =
@@ -110,15 +122,16 @@ export const GMMonitorView: React.FC<GMMonitorViewProps> = ({
     roomState.phase === 'CHALLENGER_VERDICT' ||
     roomState.phase === 'ROUND_RESULT';
 
-  const isChallengerTyping =
-    roomState.phase === 'THEME1_CHALLENGER' || roomState.phase === 'THEME2_CHALLENGER';
-  const isBalancerTyping =
-    roomState.phase === 'THEME1_BALANCER' || roomState.phase === 'THEME2_BALANCER';
+  const isSetupPhase =
+    roomState.phase === 'THEME1_CHALLENGER' ||
+    roomState.phase === 'THEME1_BALANCER' ||
+    roomState.phase === 'THEME2_CHALLENGER' ||
+    roomState.phase === 'THEME2_BALANCER';
   const isAnswering =
     roomState.phase === 'THEME1_ANSWER' || roomState.phase === 'THEME2_ANSWER';
 
   const handleAnswerTileClick = (card: PublicCard) => {
-    if (!isHost || card.revealed || pending) return;
+    if (!isHost || card.revealed || pending || remainingReveal) return;
     if (roomState.phase === 'REVEAL' && round.streakActive) {
       onSelectCard(round.selectedCardId === card.cardId ? null : card.cardId);
     } else if (roomState.phase === 'CHALLENGER_VERDICT') {
@@ -142,11 +155,14 @@ export const GMMonitorView: React.FC<GMMonitorViewProps> = ({
         <div className="gm-zone-cards">
           {answers.map((card, idx) => {
             const isSuspense = pending?.cardId === card.cardId;
-            const isSelected = !isSuspense && round.selectedCardId === card.cardId;
+            const isRemainingTarget = remainingReveal?.activeCardId === card.cardId;
+            const isCardSuspense = isSuspense || isRemainingTarget;
+            const isSelected = !isCardSuspense && round.selectedCardId === card.cardId;
             const interactive =
               isHost &&
               !card.revealed &&
               !pending &&
+              !remainingReveal &&
               (roomState.phase === 'REVEAL' || roomState.phase === 'CHALLENGER_VERDICT');
             const tilt = ORGANIC_TILTS[(slot * 3 + idx) % ORGANIC_TILTS.length];
             return (
@@ -156,13 +172,26 @@ export const GMMonitorView: React.FC<GMMonitorViewProps> = ({
                 choiceAText={themeObj.choiceA ?? 'A'}
                 choiceBText={themeObj.choiceB ?? 'B'}
                 isSelected={isSelected}
-                isSuspense={isSuspense}
-                suspenseTier={isSuspense ? suspenseTier : 0}
-                suspenseDurationMs={isSuspense ? pending?.durationMs : undefined}
+                isSuspense={isCardSuspense}
+                suspenseTier={isSuspense ? suspenseTier : isRemainingTarget ? remainingTier : 0}
+                suspenseDurationMs={
+                  isSuspense
+                    ? pending?.durationMs
+                    : isRemainingTarget
+                      ? remainingReveal?.durationMs
+                      : undefined
+                }
+                suspenseLabel={
+                  isRemainingTarget &&
+                  remainingReveal?.tension === 'reach' &&
+                  unrevealedCount === 1
+                    ? '運命の1枚…'
+                    : undefined
+                }
                 justRevealed={
                   card.revealed &&
                   round.lastRevealedCardId === card.cardId &&
-                  roomState.phase === 'REVEAL'
+                  (roomState.phase === 'REVEAL' || roomState.phase === 'CHALLENGER_VERDICT')
                 }
                 interactive={interactive}
                 tiltDeg={tilt}
@@ -297,7 +326,7 @@ export const GMMonitorView: React.FC<GMMonitorViewProps> = ({
                 style={{ minWidth: 260 }}
                 onClick={onProceedFromIntro}
               >
-                お題1をはじめる ▶
+                秘密のお題づくりをはじめる ▶
               </button>
             ) : (
               <p className="wait-whisper">{round.challengerName} の開始待ち…</p>
@@ -305,8 +334,97 @@ export const GMMonitorView: React.FC<GMMonitorViewProps> = ({
           </section>
         )}
 
-        {/* ==================== THEME 1 & 2 DUEL STAGE ==================== */}
-        {(isChallengerTyping || isBalancerTyping || isAnswering) && (
+        {/* ==================== SECRET PIPELINED SETUP (ZERO SPOILERS) ==================== */}
+        {isSetupPhase && (
+          <section className="gm-center-body" aria-label="秘密のお題づくり進捗">
+            <div className="gm-secret-header">
+              <div className="gm-secret-lock" aria-hidden="true">🔒</div>
+              <h1 className="gm-secret-title">秘密のお題づくり</h1>
+              <p className="gm-secret-sub">お題 1・2 がすべて揃うまで秘密です！</p>
+            </div>
+
+            <div className="gm-secret-grid">
+              {[
+                { slot: 1 as const, data: round.theme1 },
+                { slot: 2 as const, data: round.theme2 },
+              ].map(({ slot, data }) => {
+                const aDone = Boolean(data.choiceA);
+                const bDone = Boolean(data.choiceB);
+                const aActive = !aDone && (slot === 1 || Boolean(round.theme1.choiceA));
+                const bActive = aDone && !bDone && (slot === 1 || Boolean(round.theme1.choiceB));
+                return (
+                  <div key={slot} className="gm-secret-card">
+                    <div className="gm-secret-card-head">
+                      <span className="theme-card-kicker">お題 {slot}</span>
+                      <span className="gm-secret-card-state">
+                        {aDone && bDone ? '✓ 準備完了' : 'ひみつ'}
+                      </span>
+                    </div>
+
+                    <div className="gm-secret-slots">
+                      <div
+                        className={[
+                          'gm-secret-slot',
+                          'gm-secret-slot--a',
+                          aDone
+                            ? 'gm-secret-slot--done'
+                            : aActive
+                              ? 'gm-secret-slot--active'
+                              : 'gm-secret-slot--wait',
+                        ]
+                          .filter(Boolean)
+                          .join(' ')}
+                      >
+                        <div className="gm-secret-slot-who">
+                          <span className="gm-choice-letter">A</span>
+                          <span>🔥 {round.challengerName}</span>
+                        </div>
+                        <span className="gm-secret-slot-status">
+                          {aDone ? '🔒 決定済み' : aActive ? '作成中…' : 'お題1のあと'}
+                        </span>
+                      </div>
+
+                      <div
+                        className={[
+                          'gm-secret-slot',
+                          'gm-secret-slot--b',
+                          bDone
+                            ? 'gm-secret-slot--done'
+                            : bActive
+                              ? 'gm-secret-slot--active'
+                              : 'gm-secret-slot--wait',
+                        ]
+                          .filter(Boolean)
+                          .join(' ')}
+                      >
+                        <div className="gm-secret-slot-who">
+                          <span className="gm-choice-letter">B</span>
+                          <span>⚖ {round.balancerName}</span>
+                        </div>
+                        <span className="gm-secret-slot-status">
+                          {bDone ? '🔒 決定済み' : bActive ? '作成中…' : 'A待ち'}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="gm-responders-strip">
+              <span className="tag tag--brass">✋ 回答者</span>
+              {responders.map((r) => (
+                <span key={r.id} className="responder-chip">
+                  {r.name}
+                </span>
+              ))}
+              <span className="gm-secret-ready-hint">2つ揃い次第スタート！</span>
+            </div>
+          </section>
+        )}
+
+        {/* ==================== THEME 1 & 2 ANSWERING STAGE ==================== */}
+        {isAnswering && (
           <section className="gm-center-body">
             {activeThemeSlot === 2 && (
               <div className="prev-theme-pill">
@@ -325,19 +443,10 @@ export const GMMonitorView: React.FC<GMMonitorViewProps> = ({
             </div>
 
             <div className="gm-choices-duel">
-              <div
-                className={[
-                  'gm-choice-board',
-                  'gm-choice-board--a',
-                  isChallengerTyping ? 'gm-choice-board--active' : '',
-                ]
-                  .filter(Boolean)
-                  .join(' ')}
-              >
+              <div className="gm-choice-board gm-choice-board--a">
                 <div className="gm-choice-board-head">
                   <span className="gm-choice-letter">A</span>
                   <span>{round.challengerName}</span>
-                  {isChallengerTyping && <span className="gm-typing-pill">入力中…</span>}
                 </div>
                 <div className="gm-choice-board-value">
                   {activeTheme.choiceA ?? '考え中…'}
@@ -346,49 +455,37 @@ export const GMMonitorView: React.FC<GMMonitorViewProps> = ({
 
               <span className="gm-vs-medallion" aria-hidden="true">VS</span>
 
-              <div
-                className={[
-                  'gm-choice-board',
-                  'gm-choice-board--b',
-                  isBalancerTyping ? 'gm-choice-board--active' : '',
-                  !activeTheme.choiceA && !activeTheme.choiceB ? 'gm-choice-board--dim' : '',
-                ]
-                  .filter(Boolean)
-                  .join(' ')}
-              >
+              <div className="gm-choice-board gm-choice-board--b">
                 <div className="gm-choice-board-head">
                   <span className="gm-choice-letter">B</span>
                   <span>{round.balancerName}</span>
-                  {isBalancerTyping && <span className="gm-typing-pill">入力中…</span>}
                 </div>
                 <div className="gm-choice-board-value">
-                  {activeTheme.choiceB ?? (activeTheme.choiceA ? '考え中…' : 'A待ち')}
+                  {activeTheme.choiceB ?? '考え中…'}
                 </div>
               </div>
             </div>
 
-            {isAnswering && (
-              <div className="gm-answer-progress-box">
-                <span className="hero-eyebrow">
-                  {activeTheme.answeredPlayerIds.length} / {round.responderIds.length} 人が回答済み
-                </span>
-                <div className="responder-progress-grid">
-                  {responders.map((r) => {
-                    const done = activeTheme.answeredPlayerIds.includes(r.id);
-                    return (
-                      <div
-                        key={r.id}
-                        className={`responder-chip ${done ? 'responder-chip--done' : ''}`}
-                        style={{ padding: '8px 16px', fontSize: '0.9rem' }}
-                      >
-                        <span>{done ? '✓' : '·'}</span>
-                        <span>{r.name}</span>
-                      </div>
-                    );
-                  })}
-                </div>
+            <div className="gm-answer-progress-box">
+              <span className="hero-eyebrow">
+                {activeTheme.answeredPlayerIds.length} / {round.responderIds.length} 人が回答済み
+              </span>
+              <div className="responder-progress-grid">
+                {responders.map((r) => {
+                  const done = activeTheme.answeredPlayerIds.includes(r.id);
+                  return (
+                    <div
+                      key={r.id}
+                      className={`responder-chip ${done ? 'responder-chip--done' : ''}`}
+                      style={{ padding: '8px 16px', fontSize: '0.9rem' }}
+                    >
+                      <span>{done ? '✓' : '·'}</span>
+                      <span>{r.name}</span>
+                    </div>
+                  );
+                })}
               </div>
-            )}
+            </div>
           </section>
         )}
 
@@ -493,14 +590,17 @@ export const GMMonitorView: React.FC<GMMonitorViewProps> = ({
                 </div>
               )}
 
-              {/* ACT 1: CHALLENGER VERDICT */}
-              {roomState.phase === 'CHALLENGER_VERDICT' && (
-                <ChallengerVerdictShowcase
-                  round={round}
-                  canProceed={isHost}
-                  onProceedToBalancer={onRevealAllRemaining}
-                />
-              )}
+              {/* ACT 1: CHALLENGER VERDICT / SEQUENTIAL 50:50 REVEAL */}
+              {roomState.phase === 'CHALLENGER_VERDICT' &&
+                (remainingReveal ? (
+                  <RemainingRevealBanner round={round} />
+                ) : (
+                  <ChallengerVerdictShowcase
+                    round={round}
+                    canProceed={isHost}
+                    onProceedToBalancer={onRevealAllRemaining}
+                  />
+                ))}
 
               {/* ACT 2: BALANCER 50:50 VERDICT */}
               {roomState.phase === 'ROUND_RESULT' && (

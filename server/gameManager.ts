@@ -12,6 +12,8 @@ import {
   PlayerRole,
   PublicCard,
   PublicRoomState,
+  RemainingRevealState,
+  RemainingRevealTension,
   RoomConfig,
   RoundHistoryEntry,
   SoundCue,
@@ -64,6 +66,7 @@ interface InternalRound {
   cards: InternalCard[];
   selectedCardId: string | null;
   pendingReveal: PendingRevealState | null;
+  remainingReveal: RemainingRevealState | null;
   streakCount: number;
   streakActive: boolean;
   revealCounter: number;
@@ -92,6 +95,7 @@ interface InternalRoom {
   roundHistory: RoundHistoryEntry[];
   finalStandings: FinalStanding[] | null;
   revealTimer: ReturnType<typeof setTimeout> | null;
+  remainingRevealStepCallback: (() => void) | null;
 }
 
 export interface GameManagerCallbacks {
@@ -164,6 +168,26 @@ export class GameManager {
       clearTimeout(room.revealTimer);
       room.revealTimer = null;
     }
+    room.remainingRevealStepCallback = null;
+  }
+
+  private scheduleRevealStep(room: InternalRoom, delayMs: number, fn: () => void): void {
+    this.clearRevealTimer(room);
+    room.remainingRevealStepCallback = fn;
+    room.revealTimer = setTimeout(() => {
+      room.revealTimer = null;
+      room.remainingRevealStepCallback = null;
+      fn();
+    }, delayMs);
+  }
+
+  public flushNextRemainingReveal(roomCode: string): boolean {
+    const room = this.rooms.get(roomCode);
+    if (!room?.remainingRevealStepCallback) return false;
+    const cb = room.remainingRevealStepCallback;
+    this.clearRevealTimer(room);
+    cb();
+    return true;
   }
 
   public createRoom(
@@ -217,6 +241,7 @@ export class GameManager {
       roundHistory: [],
       finalStandings: null,
       revealTimer: null,
+      remainingRevealStepCallback: null,
     };
 
     this.rooms.set(roomCode, room);
@@ -421,6 +446,24 @@ export class GameManager {
     return { ok: true };
   }
 
+  private isSetupPhase(phase: GamePhase): boolean {
+    return (
+      phase === 'THEME1_CHALLENGER' ||
+      phase === 'THEME1_BALANCER' ||
+      phase === 'THEME2_CHALLENGER' ||
+      phase === 'THEME2_BALANCER'
+    );
+  }
+
+  private isSetupComplete(round: InternalRound): boolean {
+    return Boolean(
+      round.theme1.choiceA &&
+        round.theme1.choiceB &&
+        round.theme2.choiceA &&
+        round.theme2.choiceB
+    );
+  }
+
   private beginRound(room: InternalRoom, roundNumber: number): void {
     this.clearRevealTimer(room);
     const count = room.players.length;
@@ -433,6 +476,7 @@ export class GameManager {
       .map((p) => p.id);
 
     const firstTheme = pickRandomTheme(room.usedThemeTexts);
+    const secondTheme = pickRandomTheme(room.usedThemeTexts, firstTheme.text);
 
     room.currentRound = roundNumber;
     room.phase = 'ROUND_INTRO';
@@ -450,7 +494,7 @@ export class GameManager {
       },
       theme2: {
         slot: 2,
-        themeText: '',
+        themeText: secondTheme.text,
         choiceA: null,
         choiceB: null,
         answers: new Map(),
@@ -458,6 +502,7 @@ export class GameManager {
       cards: [],
       selectedCardId: null,
       pendingReveal: null,
+      remainingReveal: null,
       streakCount: 0,
       streakActive: true,
       revealCounter: 0,
@@ -504,7 +549,7 @@ export class GameManager {
   public rerollTheme(socketId: string, roomCode: string): { ok: boolean; error?: string } {
     const room = this.rooms.get(roomCode);
     if (!room || !room.round) return { ok: false, error: 'ルームが見つかりません。' };
-    if (room.phase !== 'THEME1_CHALLENGER' && room.phase !== 'THEME2_CHALLENGER') {
+    if (!this.isSetupPhase(room.phase)) {
       return { ok: false, error: '今はテーマを引き直せません。' };
     }
 
@@ -513,9 +558,25 @@ export class GameManager {
       return { ok: false, error: '挑戦者またはGMホストのみテーマを引き直せます。' };
     }
 
-    const slotObj = room.phase === 'THEME1_CHALLENGER' ? room.round.theme1 : room.round.theme2;
-    const next = pickRandomTheme(room.usedThemeTexts, slotObj.themeText);
-    slotObj.themeText = next.text;
+    const activeSlot: ThemeSlot | null = !room.round.theme1.choiceA
+      ? 1
+      : !room.round.theme2.choiceA
+        ? 2
+        : null;
+    if (activeSlot === null) {
+      return { ok: false, error: '2つのお題はすでに決定済みです。' };
+    }
+
+    if (activeSlot === 1) {
+      const avoid = new Set([...room.usedThemeTexts, room.round.theme2.themeText]);
+      const next = pickRandomTheme(avoid, room.round.theme1.themeText);
+      room.round.theme1.themeText = next.text;
+    } else {
+      const avoid = new Set([...room.usedThemeTexts, room.round.theme1.themeText]);
+      const next = pickRandomTheme(avoid, room.round.theme2.themeText);
+      room.round.theme2.themeText = next.text;
+    }
+
     this.callbacks.onRoomUpdate(roomCode);
     return { ok: true };
   }
@@ -528,13 +589,22 @@ export class GameManager {
   ): { ok: boolean; error?: string } {
     const room = this.rooms.get(roomCode);
     if (!room || !room.round) return { ok: false, error: 'ルームが見つかりません。' };
-    if (room.phase !== 'THEME1_CHALLENGER' && room.phase !== 'THEME2_CHALLENGER') {
+    if (!this.isSetupPhase(room.phase)) {
       return { ok: false, error: '現在は挑戦者の入力フェーズではありません。' };
     }
 
     const actor = this.getActorPlayer(room, socketId);
     if (!this.isMonitorHost(room, socketId) && actor?.id !== room.round.challengerId) {
       return { ok: false, error: '挑戦者のみ入力できます。' };
+    }
+
+    const activeSlot: ThemeSlot | null = !room.round.theme1.choiceA
+      ? 1
+      : !room.round.theme2.choiceA
+        ? 2
+        : null;
+    if (activeSlot === null) {
+      return { ok: false, error: '2つのお題はすでに作成済みです。調整師の入力を待っています。' };
     }
 
     const themeText = rawThemeText.trim().slice(0, 60);
@@ -546,19 +616,31 @@ export class GameManager {
       return { ok: false, error: '選択肢Aを入力してください。' };
     }
 
-    if (room.phase === 'THEME1_CHALLENGER') {
-      room.round.theme1.themeText = themeText;
-      room.round.theme1.choiceA = choiceA;
-      room.usedThemeTexts.add(themeText);
-      room.phase = 'THEME1_BALANCER';
-    } else {
-      room.round.theme2.themeText = themeText;
-      room.round.theme2.choiceA = choiceA;
-      room.usedThemeTexts.add(themeText);
-      room.phase = 'THEME2_BALANCER';
+    if (
+      activeSlot === 2 &&
+      themeText === room.round.theme1.themeText &&
+      choiceA === room.round.theme1.choiceA
+    ) {
+      return { ok: false, error: 'お題1と同じ内容です。別のお題・選択肢Aを入力してください。' };
     }
 
-    this.callbacks.onSoundCue(roomCode, 'choice_locked');
+    const slotObj = activeSlot === 1 ? room.round.theme1 : room.round.theme2;
+    slotObj.themeText = themeText;
+    slotObj.choiceA = choiceA;
+    room.usedThemeTexts.add(themeText);
+
+    if (activeSlot === 1 && room.round.theme2.themeText === themeText) {
+      room.round.theme2.themeText = pickRandomTheme(room.usedThemeTexts, themeText).text;
+    }
+
+    if (this.isSetupComplete(room.round)) {
+      room.phase = 'THEME1_ANSWER';
+      this.callbacks.onSoundCue(roomCode, 'all_answered');
+    } else {
+      room.phase = 'THEME1_CHALLENGER';
+      this.callbacks.onSoundCue(roomCode, 'choice_locked');
+    }
+
     this.callbacks.onRoomUpdate(roomCode);
     return { ok: true };
   }
@@ -570,7 +652,7 @@ export class GameManager {
   ): { ok: boolean; error?: string } {
     const room = this.rooms.get(roomCode);
     if (!room || !room.round) return { ok: false, error: 'ルームが見つかりません。' };
-    if (room.phase !== 'THEME1_BALANCER' && room.phase !== 'THEME2_BALANCER') {
+    if (!this.isSetupPhase(room.phase)) {
       return { ok: false, error: '現在は調整師の入力フェーズではありません。' };
     }
 
@@ -579,20 +661,38 @@ export class GameManager {
       return { ok: false, error: '調整師のみ入力できます。' };
     }
 
+    let slotObj: InternalThemeSlot;
+    if (room.round.theme1.choiceA && !room.round.theme1.choiceB) {
+      slotObj = room.round.theme1;
+    } else if (room.round.theme2.choiceA && !room.round.theme2.choiceB) {
+      slotObj = room.round.theme2;
+    } else if (!room.round.theme1.choiceA) {
+      return { ok: false, error: '挑戦者がお題1を作成するのを待っています。' };
+    } else if (!room.round.theme2.choiceA) {
+      return { ok: false, error: '挑戦者がお題2を作成するのを待っています。' };
+    } else {
+      return { ok: false, error: '2つの選択肢Bはすでに決定済みです。' };
+    }
+
     const choiceB = rawChoiceB.trim().slice(0, 30);
     if (!choiceB) {
       return { ok: false, error: '選択肢Bを入力してください。' };
     }
 
-    const slotObj = room.phase === 'THEME1_BALANCER' ? room.round.theme1 : room.round.theme2;
     if (slotObj.choiceA && slotObj.choiceA.trim().toLowerCase() === choiceB.toLowerCase()) {
       return { ok: false, error: '選択肢Aとは異なる内容を入力してください。' };
     }
 
     slotObj.choiceB = choiceB;
-    room.phase = room.phase === 'THEME1_BALANCER' ? 'THEME1_ANSWER' : 'THEME2_ANSWER';
 
-    this.callbacks.onSoundCue(roomCode, 'choice_locked');
+    if (this.isSetupComplete(room.round)) {
+      room.phase = 'THEME1_ANSWER';
+      this.callbacks.onSoundCue(roomCode, 'all_answered');
+    } else {
+      room.phase = 'THEME1_CHALLENGER';
+      this.callbacks.onSoundCue(roomCode, 'choice_locked');
+    }
+
     this.callbacks.onRoomUpdate(roomCode);
     return { ok: true };
   }
@@ -622,9 +722,7 @@ export class GameManager {
     const allAnswered = room.round.responderIds.every((id) => slotObj.answers.has(id));
     if (allAnswered) {
       if (room.phase === 'THEME1_ANSWER') {
-        const secondTheme = pickRandomTheme(room.usedThemeTexts, room.round.theme1.themeText);
-        room.round.theme2.themeText = secondTheme.text;
-        room.phase = 'THEME2_CHALLENGER';
+        room.phase = 'THEME2_ANSWER';
       } else {
         this.buildRevealCards(room);
         room.phase = 'REVEAL';
@@ -663,6 +761,7 @@ export class GameManager {
     room.round.cards = cards;
     room.round.selectedCardId = null;
     room.round.pendingReveal = null;
+    room.round.remainingReveal = null;
     room.round.streakCount = 0;
     room.round.streakActive = true;
     room.round.revealCounter = 0;
@@ -873,6 +972,44 @@ export class GameManager {
     this.callbacks.onRoomUpdate(room.roomCode);
   }
 
+  private computeRemainingTension(round: InternalRound): {
+    tension: RemainingRevealTension;
+    neededChoice: ChoiceKey | null;
+    remaining: number;
+  } {
+    let countA = 0;
+    let countB = 0;
+    let remaining = 0;
+    for (const c of round.cards) {
+      if (c.revealed) {
+        if (c.actualChoice === 'A') countA += 1;
+        else countB += 1;
+      } else {
+        remaining += 1;
+      }
+    }
+    const target = round.responderIds.length;
+    const canAchieve5050 = countA <= target && countB <= target;
+    const neededChoice: ChoiceKey | null =
+      canAchieve5050 && countB === target && countA < target
+        ? 'A'
+        : canAchieve5050 && countA === target && countB < target
+          ? 'B'
+          : null;
+
+    let tension: RemainingRevealTension;
+    if (canAchieve5050 && (remaining === 1 || (remaining === 2 && neededChoice !== null))) {
+      tension = 'reach';
+    } else if (!canAchieve5050 && remaining === 1 && (countA === 0 || countB === 0)) {
+      tension = 'overweight';
+    } else if (!canAchieve5050) {
+      tension = 'decided';
+    } else {
+      tension = 'normal';
+    }
+    return { tension, neededChoice, remaining };
+  }
+
   /**
    * During CHALLENGER_VERDICT, allow tapping individual remaining face-down cards if desired.
    * When the last card opens, automatically resolves Act 2 (Balancer verdict -> ROUND_RESULT).
@@ -885,6 +1022,9 @@ export class GameManager {
     const room = this.rooms.get(roomCode);
     if (!room || room.phase !== 'CHALLENGER_VERDICT' || !room.round) {
       return { ok: false, error: '現在は残りカードを開封できません。' };
+    }
+    if (room.round.remainingReveal !== null) {
+      return { ok: false, error: '残りカードを順番にオープン中です。' };
     }
     const actor = this.getActorPlayer(room, socketId);
     const allowed =
@@ -908,7 +1048,23 @@ export class GameManager {
 
     const allRevealed = room.round.cards.every((c) => c.revealed);
     if (allRevealed) {
-      this.finalizeBalancerVerdict(room);
+      if (this.revealSuspenseMs === 0) {
+        this.finalizeBalancerVerdict(room);
+      } else {
+        const { tension, neededChoice } = this.computeRemainingTension(room.round);
+        room.round.remainingReveal = {
+          activeCardId: null,
+          stepIndex: 1,
+          totalSteps: 1,
+          durationMs: 900,
+          tension,
+          neededChoice,
+          startedAt: Date.now(),
+        };
+        this.callbacks.onSoundCue(roomCode, 'reveal_remaining');
+        this.callbacks.onRoomUpdate(roomCode);
+        this.scheduleRevealStep(room, 900, () => this.finalizeBalancerVerdict(room));
+      }
     } else {
       this.callbacks.onSoundCue(roomCode, 'reveal_remaining');
       this.callbacks.onRoomUpdate(roomCode);
@@ -918,8 +1074,9 @@ export class GameManager {
 
   /**
    * Act 1 -> Act 2 transition:
-   * Reveals any remaining face-down cards at once and evaluates Balancer's 50/50 verdict!
-   * Also works when all cards are already open (e.g. after a Perfect Sweep).
+   * Reveals remaining face-down cards one by one with escalating suspense before evaluating
+   * Balancer's 50/50 verdict! Resolves synchronously when revealSuspenseMs === 0 (unit tests)
+   * or when all cards are already open (e.g. after a Perfect Sweep).
    */
   public revealAllRemainingCards(
     socketId: string,
@@ -928,6 +1085,9 @@ export class GameManager {
     const room = this.rooms.get(roomCode);
     if (!room || room.phase !== 'CHALLENGER_VERDICT' || !room.round) {
       return { ok: false, error: '現在は調整師の判定へ進めません。' };
+    }
+    if (room.round.remainingReveal !== null) {
+      return { ok: false, error: '残りカードを順番にオープン中です。' };
     }
     const actor = this.getActorPlayer(room, socketId);
     const allowed =
@@ -938,24 +1098,117 @@ export class GameManager {
       return { ok: false, error: '挑戦者・調整師・GMホストのみ調整師の審判へ進められます。' };
     }
 
-    for (const card of room.round.cards) {
-      if (!card.revealed) {
+    const unrevealed = room.round.cards.filter((c) => !c.revealed);
+    if (unrevealed.length === 0 || this.revealSuspenseMs === 0) {
+      for (const card of unrevealed) {
         room.round.revealCounter += 1;
         card.revealed = true;
         card.revealOrder = room.round.revealCounter;
         card.openedDuringStreak = false;
         room.round.lastRevealedCardId = card.cardId;
       }
+      room.round.selectedCardId = null;
+      this.finalizeBalancerVerdict(room);
+      return { ok: true };
     }
+
     room.round.selectedCardId = null;
-    this.finalizeBalancerVerdict(room);
+    this.startNextRemainingCardBeat(room, 1, unrevealed.length);
     return { ok: true };
+  }
+
+  private startNextRemainingCardBeat(
+    room: InternalRoom,
+    stepIndex: number,
+    totalSteps: number
+  ): void {
+    if (!room.round || room.phase !== 'CHALLENGER_VERDICT') return;
+    const nextCard = room.round.cards.find((c) => !c.revealed);
+    if (!nextCard) {
+      this.finalizeBalancerVerdict(room);
+      return;
+    }
+
+    const { tension, neededChoice, remaining } = this.computeRemainingTension(room.round);
+    let anticipationMs: number;
+    if (tension === 'reach' && remaining === 1) {
+      anticipationMs = 2100;
+    } else if (tension === 'overweight') {
+      anticipationMs = 1900;
+    } else if (tension === 'reach') {
+      anticipationMs = 1350;
+    } else if (tension === 'normal') {
+      anticipationMs = 850;
+    } else {
+      anticipationMs = 550;
+    }
+
+    room.round.remainingReveal = {
+      activeCardId: nextCard.cardId,
+      stepIndex,
+      totalSteps,
+      durationMs: anticipationMs,
+      tension,
+      neededChoice,
+      startedAt: Date.now(),
+    };
+
+    const cue: SoundCue =
+      tension === 'reach' || tension === 'overweight' ? 'reveal_drumroll' : 'card_select';
+    this.callbacks.onSoundCue(room.roomCode, cue);
+    this.callbacks.onRoomUpdate(room.roomCode);
+
+    this.scheduleRevealStep(room, anticipationMs, () => {
+      this.flipRemainingCardBeat(room, nextCard.cardId, stepIndex, totalSteps);
+    });
+  }
+
+  private flipRemainingCardBeat(
+    room: InternalRoom,
+    cardId: string,
+    stepIndex: number,
+    totalSteps: number
+  ): void {
+    if (!room.round || room.phase !== 'CHALLENGER_VERDICT') return;
+    const card = room.round.cards.find((c) => c.cardId === cardId);
+    if (card && !card.revealed) {
+      room.round.revealCounter += 1;
+      card.revealed = true;
+      card.revealOrder = room.round.revealCounter;
+      card.openedDuringStreak = false;
+      room.round.lastRevealedCardId = card.cardId;
+    }
+
+    const { tension, neededChoice, remaining } = this.computeRemainingTension(room.round);
+    const landingMs = remaining === 0 ? 1050 : tension === 'decided' ? 600 : 850;
+
+    room.round.remainingReveal = {
+      activeCardId: null,
+      stepIndex,
+      totalSteps,
+      durationMs: landingMs,
+      tension,
+      neededChoice,
+      startedAt: Date.now(),
+    };
+
+    this.callbacks.onSoundCue(room.roomCode, 'reveal_remaining');
+    this.callbacks.onRoomUpdate(room.roomCode);
+
+    this.scheduleRevealStep(room, landingMs, () => {
+      if (remaining === 0) {
+        this.finalizeBalancerVerdict(room);
+      } else {
+        this.startNextRemainingCardBeat(room, stepIndex + 1, totalSteps);
+      }
+    });
   }
 
   private finalizeBalancerVerdict(room: InternalRoom): void {
     const round = room.round;
     if (!round) return;
     this.clearRevealTimer(room);
+    round.remainingReveal = null;
 
     let countA = 0;
     let countB = 0;
@@ -1206,6 +1459,7 @@ export class GameManager {
         cards: publicCards,
         selectedCardId: r.selectedCardId,
         pendingReveal: r.pendingReveal ? { ...r.pendingReveal } : null,
+        remainingReveal: r.remainingReveal ? { ...r.remainingReveal } : null,
         streakCount: r.streakCount,
         streakActive: r.streakActive,
         lastRevealedCardId: r.lastRevealedCardId,

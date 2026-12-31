@@ -191,7 +191,7 @@ export const ChallengerVerdictShowcase: React.FC<ChallengerVerdictShowcaseProps>
             onClick={onProceedToBalancer}
           >
             {unrevealedCount > 0
-              ? `残りを開いて 50:50 審判へ ▶`
+              ? `残り ${unrevealedCount}つを1つずつ開く ▶`
               : '調整師の 50:50 審判へ ▶'}
           </button>
         ) : (
@@ -200,6 +200,149 @@ export const ChallengerVerdictShowcase: React.FC<ChallengerVerdictShowcaseProps>
           </p>
         )}
       </div>
+    </div>
+  );
+};
+
+interface RemainingRevealBannerProps {
+  round: RoundPublicState;
+  compact?: boolean;
+}
+
+export const RemainingRevealBanner: React.FC<RemainingRevealBannerProps> = ({
+  round,
+  compact = false,
+}) => {
+  const rem = round.remainingReveal;
+  if (!rem) return null;
+
+  const unrevealedCount = round.cards.filter((c) => !c.revealed).length;
+  const activeCard = rem.activeCardId
+    ? round.cards.find((c) => c.cardId === rem.activeCardId) ?? null
+    : null;
+  const lastCard = round.lastRevealedCardId
+    ? round.cards.find((c) => c.cardId === round.lastRevealedCardId) ?? null
+    : null;
+
+  const getChoiceText = (slot: 1 | 2, choice: ChoiceKey | null) => {
+    if (!choice) return '';
+    const t = slot === 1 ? round.theme1 : round.theme2;
+    return choice === 'A' ? t.choiceA ?? 'A' : t.choiceB ?? 'B';
+  };
+
+  let calloutText: React.ReactNode;
+  if (rem.activeCardId) {
+    if (rem.tension === 'reach' && unrevealedCount === 1 && rem.neededChoice) {
+      calloutText = (
+        <>
+          ⚖ 運命のラスト1枚！{' '}
+          <strong style={{ color: rem.neededChoice === 'A' ? 'var(--choice-a)' : 'var(--choice-b)' }}>
+            {rem.neededChoice}
+          </strong>{' '}
+          が出れば 50:50 成功！！
+        </>
+      );
+    } else if (rem.tension === 'reach' && rem.neededChoice) {
+      calloutText = (
+        <>
+          🔥 50:50 リーチ！ 次は{' '}
+          <strong style={{ color: rem.neededChoice === 'A' ? 'var(--choice-a)' : 'var(--choice-b)' }}>
+            {rem.neededChoice}
+          </strong>{' '}
+          が必須…！
+        </>
+      );
+    } else if (rem.tension === 'overweight') {
+      calloutText = <>⚡ 振り切れの危機！！ 天秤崩壊の瀬戸際…！</>;
+    } else if (rem.tension === 'decided') {
+      calloutText = (
+        <>
+          集計中… {activeCard?.playerName ?? ''} さん（お題{activeCard?.slot ?? ''}）
+        </>
+      );
+    } else {
+      calloutText = (
+        <>
+          👀 {activeCard?.playerName ?? ''} さん（お題{activeCard?.slot ?? ''}）をオープン…
+        </>
+      );
+    }
+  } else if (unrevealedCount === 0) {
+    calloutText = (
+      <>
+        {lastCard && lastCard.actualChoice && (
+          <>
+            {lastCard.playerName} さんは{' '}
+            <strong
+              style={{
+                color: lastCard.actualChoice === 'A' ? 'var(--choice-a)' : 'var(--choice-b)',
+              }}
+            >
+              {lastCard.actualChoice}「{getChoiceText(lastCard.slot, lastCard.actualChoice)}」
+            </strong>
+            ！{' '}
+          </>
+        )}
+        天秤の結果確定…！
+      </>
+    );
+  } else {
+    calloutText = (
+      <>
+        {lastCard && lastCard.actualChoice ? (
+          <>
+            {lastCard.playerName} さんは{' '}
+            <strong
+              style={{
+                color: lastCard.actualChoice === 'A' ? 'var(--choice-a)' : 'var(--choice-b)',
+              }}
+            >
+              {lastCard.actualChoice}「{getChoiceText(lastCard.slot, lastCard.actualChoice)}」
+            </strong>
+            ！
+          </>
+        ) : (
+          'オープン中…'
+        )}
+      </>
+    );
+  }
+
+  const calloutClass = [
+    'remaining-callout',
+    rem.tension === 'reach' ? 'remaining-callout--reach' : '',
+    rem.tension === 'overweight' ? 'remaining-callout--overweight' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  return (
+    <div
+      className={[
+        'remaining-banner',
+        compact ? 'remaining-banner--compact' : '',
+        `remaining-banner--${rem.tension}`,
+      ]
+        .filter(Boolean)
+        .join(' ')}
+      role="status"
+      aria-live="assertive"
+    >
+      <div className="remaining-banner-head">
+        <span className="remaining-step-pill">
+          ⚖ 50:50 チェック · {rem.stepIndex} / {rem.totalSteps}
+        </span>
+      </div>
+
+      <div className="remaining-ratio-row">
+        <span className="remaining-count remaining-count--a">A {round.revealedCountA}</span>
+        <span className="remaining-goal-pill">
+          目標 {round.targetHalfCount}:{round.targetHalfCount}
+        </span>
+        <span className="remaining-count remaining-count--b">{round.revealedCountB} B</span>
+      </div>
+
+      <div className={calloutClass}>{calloutText}</div>
     </div>
   );
 };

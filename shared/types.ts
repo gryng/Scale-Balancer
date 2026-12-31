@@ -97,6 +97,18 @@ export interface PendingRevealState {
   streakBefore: number;
 }
 
+export type RemainingRevealTension = 'normal' | 'reach' | 'overweight' | 'decided';
+
+export interface RemainingRevealState {
+  activeCardId: string | null;
+  stepIndex: number;
+  totalSteps: number;
+  durationMs: number;
+  tension: RemainingRevealTension;
+  neededChoice: ChoiceKey | null;
+  startedAt: number;
+}
+
 export interface ChallengerVerdictState {
   outcome: 'PERFECT' | 'MISS';
   streakCount: number;
@@ -137,6 +149,8 @@ export interface RoundPublicState {
   selectedCardId: string | null;
   /** Active ~1s suspense buildup after Challenger declares A or B before flipping */
   pendingReveal: PendingRevealState | null;
+  /** Active sequential 1-by-1 remaining card reveal during CHALLENGER_VERDICT */
+  remainingReveal: RemainingRevealState | null;
   streakCount: number;
   streakActive: boolean;
   lastRevealedCardId: string | null;

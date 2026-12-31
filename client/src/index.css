@@ -4718,3 +4718,403 @@ textarea {
   100% { transform: scale(1) translateY(0); opacity: 1; }
 }
 
+/* ==========================================================================
+   V10 SECRET PIPELINED SETUP & SEQUENTIAL 50:50 REVEAL
+   ========================================================================== */
+
+/* GM Secret Setup Board */
+.gm-secret-header {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  text-align: center;
+}
+
+.gm-secret-lock {
+  width: 64px;
+  height: 64px;
+  border-radius: 50%;
+  background: var(--card-back);
+  border: 3px solid var(--brass-bright);
+  box-shadow: 0 6px 0 rgba(34, 37, 48, 0.22), 0 14px 28px rgba(34, 24, 15, 0.18);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 1.85rem;
+}
+
+.gm-secret-title {
+  margin: 0;
+  font-size: clamp(1.7rem, 3.2vw, 2.35rem);
+  font-weight: 900;
+  color: var(--ink-primary);
+  letter-spacing: 0.04em;
+}
+
+.gm-secret-sub {
+  margin: 0;
+  font-size: 0.96rem;
+  font-weight: 700;
+  color: var(--ink-secondary);
+}
+
+.gm-secret-grid {
+  width: min(820px, 100%);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: clamp(14px, 2.2vw, 24px);
+}
+
+.gm-secret-card {
+  padding: 20px;
+  border-radius: 22px;
+  background: var(--card-stock);
+  border: 2.5px solid var(--border-ink);
+  box-shadow: 0 6px 0 rgba(34, 37, 48, 0.16), 0 14px 28px rgba(34, 24, 15, 0.12);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.gm-secret-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.gm-secret-card-state {
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: var(--brass-deep);
+  background: var(--mustard-soft);
+  padding: 3px 10px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(184, 130, 8, 0.35);
+}
+
+.gm-secret-slots {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.gm-secret-slot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 13px 16px;
+  border-radius: 16px;
+  border: 2px solid var(--border-ink);
+  font-weight: 800;
+  transition: transform 0.2s ease, opacity 0.2s ease, box-shadow 0.2s ease;
+}
+
+.gm-secret-slot--a {
+  background: #fff1ee;
+  border-color: rgba(226, 85, 68, 0.5);
+  color: var(--choice-a-deep);
+}
+
+.gm-secret-slot--b {
+  background: #e7f8fa;
+  border-color: rgba(25, 147, 163, 0.5);
+  color: var(--choice-b-deep);
+}
+
+.gm-secret-slot--done.gm-secret-slot--a {
+  background: linear-gradient(135deg, #ec6857 0%, #cf4130 100%);
+  border-color: #9e2a1d;
+  color: #ffffff;
+  box-shadow: 0 3px 0 rgba(158, 42, 29, 0.45);
+}
+
+.gm-secret-slot--done.gm-secret-slot--b {
+  background: linear-gradient(135deg, #25a7b8 0%, #107987 100%);
+  border-color: #0b5a65;
+  color: #ffffff;
+  box-shadow: 0 3px 0 rgba(11, 90, 101, 0.45);
+}
+
+.gm-secret-slot--active {
+  box-shadow: 0 0 0 3.5px var(--brass-bright), 0 4px 12px rgba(34, 24, 15, 0.14);
+  transform: translateY(-2px);
+}
+
+.gm-secret-slot--active .gm-secret-slot-status {
+  animation: pulseSoft 1.2s ease-in-out infinite;
+}
+
+.gm-secret-slot--wait {
+  opacity: 0.56;
+}
+
+.gm-secret-slot-who {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.94rem;
+  min-width: 0;
+}
+
+.gm-secret-slot-status {
+  font-size: 0.78rem;
+  font-weight: 800;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.88);
+  color: var(--ink-primary);
+  white-space: nowrap;
+}
+
+.gm-secret-slot--done .gm-secret-slot-status {
+  background: rgba(0, 0, 0, 0.22);
+  color: #ffffff;
+}
+
+.gm-secret-ready-hint {
+  font-size: 0.84rem;
+  font-weight: 800;
+  color: var(--ink-secondary);
+  margin-left: 4px;
+}
+
+/* Mobile Compact Secret Progress Card */
+.secret-progress-card {
+  width: min(340px, 100%);
+  padding: 12px 14px;
+  border-radius: 18px;
+  background: rgba(255, 253, 248, 0.94);
+  border: 2px solid rgba(34, 37, 48, 0.18);
+  box-shadow: 0 4px 0 rgba(34, 37, 48, 0.1), 0 10px 22px rgba(34, 24, 15, 0.08);
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.secret-progress-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.secret-progress-label {
+  font-size: 0.82rem;
+  font-weight: 900;
+  color: var(--ink-primary);
+  white-space: nowrap;
+}
+
+.secret-progress-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.secret-pill {
+  font-size: 0.72rem;
+  font-weight: 800;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1.5px solid rgba(34, 37, 48, 0.16);
+  white-space: nowrap;
+}
+
+.secret-pill--done {
+  background: #dff9ec;
+  border-color: var(--success);
+  color: #11623f;
+}
+
+.secret-pill--a-active {
+  background: #ffe3de;
+  border-color: var(--choice-a);
+  color: var(--choice-a-deep);
+  animation: pulseSoft 1.2s ease-in-out infinite;
+}
+
+.secret-pill--b-active {
+  background: #d8f2f5;
+  border-color: var(--choice-b);
+  color: var(--choice-b-deep);
+  animation: pulseSoft 1.2s ease-in-out infinite;
+}
+
+.secret-pill--wait {
+  background: rgba(34, 37, 48, 0.06);
+  color: var(--ink-muted);
+}
+
+/* Sequential 50:50 Remaining Reveal Banner */
+.remaining-banner {
+  width: min(520px, 100%);
+  padding: 14px 18px;
+  border-radius: 20px;
+  background: rgba(255, 253, 248, 0.96);
+  border: 2.5px solid var(--border-ink);
+  box-shadow: 0 6px 0 rgba(34, 37, 48, 0.16), 0 14px 30px rgba(34, 24, 15, 0.16);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  text-align: center;
+  position: relative;
+  overflow: hidden;
+}
+
+.remaining-banner--compact {
+  padding: 12px 14px;
+  gap: 8px;
+}
+
+.remaining-banner--reach {
+  background: linear-gradient(155deg, #fffdf4 0%, #fff1cc 100%);
+  border-color: #d99300;
+  box-shadow:
+    0 0 0 4px rgba(246, 201, 69, 0.55),
+    0 0 28px rgba(246, 201, 69, 0.45),
+    0 6px 0 rgba(168, 106, 0, 0.28);
+  animation: remainingReachPulse 0.85s ease-in-out infinite alternate;
+}
+
+@keyframes remainingReachPulse {
+  from {
+    box-shadow:
+      0 0 0 3px rgba(246, 201, 69, 0.42),
+      0 0 18px rgba(246, 201, 69, 0.3),
+      0 6px 0 rgba(168, 106, 0, 0.25);
+  }
+  to {
+    box-shadow:
+      0 0 0 5px rgba(246, 201, 69, 0.82),
+      0 0 38px rgba(246, 201, 69, 0.65),
+      0 6px 0 rgba(168, 106, 0, 0.32);
+  }
+}
+
+.remaining-banner--overweight {
+  background: linear-gradient(155deg, #fff5f4 0%, #ffe0dc 100%);
+  border-color: var(--danger);
+  border-top: 7px repeating-linear-gradient(
+    -45deg,
+    #222530,
+    #222530 10px,
+    #f6c945 10px,
+    #f6c945 20px
+  );
+  box-shadow:
+    0 0 0 4px rgba(226, 85, 68, 0.38),
+    0 0 26px rgba(226, 85, 68, 0.36),
+    0 6px 0 rgba(158, 42, 29, 0.3);
+}
+
+.remaining-banner--decided {
+  opacity: 0.92;
+}
+
+.remaining-banner-head {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.remaining-step-pill {
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: var(--ink-primary);
+  color: var(--brass-bright);
+}
+
+.remaining-ratio-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  width: 100%;
+}
+
+.remaining-count {
+  font-family: var(--font-display);
+  font-size: 1.45rem;
+  font-weight: 800;
+  min-width: 58px;
+  padding: 4px 10px;
+  border-radius: 12px;
+  color: #ffffff;
+}
+
+.remaining-count--a {
+  background: var(--choice-a);
+  box-shadow: 0 3px 0 var(--choice-a-deep);
+}
+
+.remaining-count--b {
+  background: var(--choice-b);
+  box-shadow: 0 3px 0 var(--choice-b-deep);
+}
+
+.remaining-goal-pill {
+  font-size: 0.78rem;
+  font-weight: 800;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: var(--mustard-soft);
+  border: 1.5px solid rgba(184, 130, 8, 0.35);
+  color: var(--ink-primary);
+}
+
+.remaining-callout {
+  font-size: 0.96rem;
+  font-weight: 900;
+  color: var(--ink-primary);
+  line-height: 1.35;
+}
+
+.remaining-banner--compact .remaining-callout {
+  font-size: 0.88rem;
+}
+
+.remaining-callout--reach {
+  font-size: 1.04rem;
+  color: #5c3a00;
+}
+
+.remaining-callout--overweight {
+  font-size: 1.02rem;
+  color: #8f1d14;
+}
+
+@media (max-width: 720px) {
+  .gm-secret-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.gm-table-zone .gm-zone-cards {
+  row-gap: 24px;
+}
+
+.gm-table-zone .tcard-scene--suspense.tcard-scene--tier-3,
+.phone-answer-zone .tcard-scene--suspense.tcard-scene--tier-3 {
+  animation-name: tcardRemainingLift;
+}
+
+@keyframes tcardRemainingLift {
+  0% { transform: translateY(-4px) scale(1.03); }
+  22% { transform: translateY(-12px) scale(1.09) rotate(-3deg); }
+  38% { transform: translateY(-3px) scale(1.02) rotate(2deg); }
+  54% { transform: translateY(-12px) scale(1.1) rotate(-3deg); }
+  62% { transform: translateY(-13px) scale(1.11) rotate(3deg); }
+  74% { transform: translateY(-14px) scale(1.12) rotate(0deg); }
+  100% { transform: translateY(-14px) scale(1.12) rotate(0deg); }
+}
+
+
+

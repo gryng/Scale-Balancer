@@ -1,11 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { SoundCue } from '../../../shared/types';
+import { ChoiceKey, RemainingRevealTension, SoundCue } from '../../../shared/types';
 
 export interface SoundCueMeta {
   streakBefore?: number;
   durationMs?: number;
   isMatchPoint?: boolean;
   streakCount?: number;
+  remainingStepIndex?: number;
+  remainingTotalSteps?: number;
+  remainingTension?: RemainingRevealTension;
+  lastChoice?: ChoiceKey | null;
 }
 
 export function useSound(defaultEnabled: boolean) {
@@ -65,7 +69,11 @@ export function useSound(defaultEnabled: boolean) {
         cue === 'card_correct' ||
         cue === 'card_wrong' ||
         cue === 'challenger_perfect' ||
-        cue === 'round_start'
+        cue === 'round_start' ||
+        cue === 'reveal_remaining' ||
+        cue === 'scale_balanced' ||
+        cue === 'scale_unbalanced' ||
+        cue === 'overweight_crash'
       ) {
         stopSuspenseAudio();
       }
@@ -165,7 +173,13 @@ export function useSound(defaultEnabled: boolean) {
           tone(880, 0.16, 0.38, 'sine', 0.14);
           break;
         case 'card_select':
-          tone(520, 0, 0.06, 'sine', 0.09);
+          if (meta?.remainingStepIndex) {
+            const base = 440 + (meta.remainingStepIndex - 1) * 48;
+            tone(base, 0, 0.055, 'triangle', 0.09);
+            tone(base * 1.18, 0.075, 0.07, 'sine', 0.07);
+          } else {
+            tone(520, 0, 0.06, 'sine', 0.09);
+          }
           break;
         case 'reveal_drumroll': {
           const streak = meta?.streakBefore ?? streakStepRef.current;
@@ -311,8 +325,21 @@ export function useSound(defaultEnabled: boolean) {
           tone(1174.66, 0.12, 0.28, 'sine', 0.13);
           break;
         case 'reveal_remaining':
-          tone(392, 0, 0.11, 'triangle', 0.12);
-          tone(523.25, 0.06, 0.15, 'triangle', 0.12);
+          if (meta?.remainingStepIndex) {
+            const semitoneRatio = Math.pow(2, Math.min(meta.remainingStepIndex - 1, 7) / 12);
+            const root = (meta.lastChoice === 'B' ? 440 : 392) * semitoneRatio;
+            tone(root, 0, 0.12, meta.lastChoice === 'B' ? 'sine' : 'triangle', 0.13);
+            tone(root * 1.25, 0.055, 0.18, 'triangle', 0.12);
+            if (
+              meta.remainingTension === 'decided' &&
+              meta.remainingStepIndex < (meta.remainingTotalSteps ?? 0)
+            ) {
+              tone(146.83, 0.02, 0.16, 'sine', 0.08);
+            }
+          } else {
+            tone(392, 0, 0.11, 'triangle', 0.12);
+            tone(523.25, 0.06, 0.15, 'triangle', 0.12);
+          }
           break;
         case 'scale_balanced':
           tone(523.25, 0, 0.18, 'triangle', 0.16);

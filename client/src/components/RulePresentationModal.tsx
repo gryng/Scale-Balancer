@@ -47,19 +47,22 @@ export const RulePresentationModal: React.FC<RulePresentationModalProps> = ({
     },
     {
       eyebrow: 'SLIDE 02 / 04 — STEP 1 & 2',
-      title: '2つのお題に連続回答（答えはまだ秘密！）',
+      title: '2つのお題を秘密で同時作成 → まとめて回答！',
       body: (
         <div className="form-stack">
           <p className="field-hint" style={{ fontSize: '0.9rem', color: 'var(--ink-primary)' }}>
-            同じ「挑戦者」と「調整師」のペアで、<strong>お題1 → お題2</strong> の二択を続けて作ります。
+            お題1と2が<strong>すべて揃うまで</strong>、回答者とGM画面にはお題・選択肢は秘密のままです。
           </p>
           <div className="history-card">
             <span className="tag tag--brass" style={{ alignSelf: 'flex-start' }}>例：5人プレイ（回答者3人）</span>
             <p className="field-hint">
-              <strong>お題1「好きな色」</strong>：挑戦者が <span className="tag tag--a">A：黒</span>、調整師が <span className="tag tag--b">B：青</span> を決定 → 回答者3人が秘密で選択。
+              1. <strong>挑戦者</strong>が <span className="tag tag--a">お題1・A</span> をロックしたら、待たずにすぐ <span className="tag tag--a">お題2・A</span> を作成！
             </p>
             <p className="field-hint">
-              <strong>お題2「休みができたら？」</strong>：お題1の答えを<strong>まだ見ずに</strong>、挑戦者が <span className="tag tag--a">A：旅行</span>、調整師が <span className="tag tag--b">B：爆睡</span> を決定 → 回答者3人が秘密で選択。
+              2. <strong>調整師</strong>も同時に、お題1のAを見て <span className="tag tag--b">B1</span> → お題2のAを見て <span className="tag tag--b">B2</span> を作成！
+            </p>
+            <p className="field-hint">
+              3. 2つのお題のA・Bが<strong>全部揃ってから</strong>、回答者がお題1 → お題2を秘密で選択します。
             </p>
           </div>
           <p className="field-hint">
@@ -78,13 +81,13 @@ export const RulePresentationModal: React.FC<RulePresentationModalProps> = ({
           </p>
           <div className="history-card">
             <p className="field-hint">
-              1. <strong>挑戦者</strong>が好きな人の答えを1つ選び、<strong>「A」か「B」を宣言してオープンします</strong>（約1秒のドラムロールのあとに公開！）。
+              1. <strong>挑戦者</strong>が好きな人の答えを1つ選び、<strong>「A」か「B」を宣言してオープンします</strong>（ドキドキの溜め演出のあとに公開！）。
             </p>
             <p className="field-hint">
               2. 正解するたびに連続記録が加算！ <strong>外れた時点で連続記録ストップ</strong>（バーストなし・それまでの連続数が挑戦者の得点）。
             </p>
             <p className="field-hint">
-              3. 残りの答えをすべて開き、2お題合計で <strong>A と B がちょうど同数（N対N）</strong> なら天秤が水平になり、<strong>調整師が +{config.balancerPoints}点 獲得！</strong>
+              3. 残りの答えを<strong>1つずつ順番にオープン</strong>し、2お題合計で <strong>A と B がちょうど同数（N対N）</strong> なら天秤が水平になり、<strong>調整師が +{config.balancerPoints}点 獲得！</strong>
             </p>
           </div>
         </div>

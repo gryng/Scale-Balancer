@@ -5,11 +5,13 @@ import { SessionInfo } from './hooks/useFirestoreGame';
 export type PreviewScene =
   | 'lobby'
   | 'gm_intro'
+  | 'gm_secret_setup'
   | 'gm_theme_answer'
   | 'gm_reveal'
   | 'gm_suspense_hot'
   | 'gm_miss'
   | 'gm_perfect'
+  | 'gm_remaining_reach'
   | 'gm_balanced'
   | 'gm_fail'
   | 'gm_overweight_a'
@@ -17,10 +19,13 @@ export type PreviewScene =
   | 'player_intro'
   | 'player_wait'
   | 'player_write'
+  | 'player_write_t2'
   | 'player_balancer'
+  | 'player_balancer_t2'
   | 'player_answer'
   | 'player_challenger'
   | 'player_suspense_hot'
+  | 'player_remaining_reach'
   | 'player_verdict'
   | 'results';
 
@@ -98,8 +103,17 @@ export function buildDevPreview(scene: PreviewScene): {
 
   gm.proceedFromIntro('s1', 'DEMO');
 
+  if (scene === 'gm_secret_setup') {
+    // A1 locked, B1 active (Balancer), A2 active (Challenger), B2 waiting
+    gm.submitChallengerChoice('s1', 'DEMO', '好きな色', '黒');
+    const roomState = gm.getPublicState('DEMO')!;
+    gm.destroy();
+    return { session: monitorSession, roomState, personal: null };
+  }
+
   if (scene === 'player_wait') {
-    // Show Responder (Charlie) waiting while Challenger types Theme 1 Choice A!
+    // Show Responder (Charlie) waiting during secret setup after A1 locked (zero spoilers!)
+    gm.submitChallengerChoice('s1', 'DEMO', '好きな色', '黒');
     const playerId = p3.ok ? p3.playerId : null;
     const roomState = gm.getPublicState('DEMO')!;
     const personal = playerId ? gm.getPersonalState('DEMO', playerId) : null;
@@ -125,12 +139,12 @@ export function buildDevPreview(scene: PreviewScene): {
 
     gm.submitChallengerChoice('s1', 'DEMO', '好きな色', '黒');
     gm.submitBalancerChoice('s2', 'DEMO', '黄土色');
+    gm.submitChallengerChoice('s1', 'DEMO', '休みができたら何がしたい？', '温泉旅行');
+    gm.submitBalancerChoice('s2', 'DEMO', '確定申告');
+
     gm.submitAnswer('s3', 'DEMO', 'A');
     gm.submitAnswer('s4', 'DEMO', 'A');
     gm.submitAnswer('s5', 'DEMO', 'A');
-
-    gm.submitChallengerChoice('s1', 'DEMO', '休みができたら何がしたい？', '温泉旅行');
-    gm.submitBalancerChoice('s2', 'DEMO', '確定申告');
     gm.submitAnswer('s3', 'DEMO', 'A');
     gm.submitAnswer('s4', 'DEMO', 'A');
     gm.submitAnswer('s5', 'DEMO', 'A');
@@ -163,11 +177,11 @@ export function buildDevPreview(scene: PreviewScene): {
     const p5Id = p5.ok ? p5.playerId : '';
     gm.submitChallengerChoice('s1', 'DEMO', '好きな色', '黒');
     gm.submitBalancerChoice('s2', 'DEMO', '青');
+    gm.submitChallengerChoice('s1', 'DEMO', '休みができたら？', '旅行');
+    gm.submitBalancerChoice('s2', 'DEMO', '爆睡');
     gm.submitAnswer('s3', 'DEMO', 'A');
     gm.submitAnswer('s4', 'DEMO', 'A');
     gm.submitAnswer('s5', 'DEMO', 'B');
-    gm.submitChallengerChoice('s1', 'DEMO', '休みができたら？', '旅行');
-    gm.submitBalancerChoice('s2', 'DEMO', '爆睡');
     gm.submitAnswer('s3', 'DEMO', 'A');
     gm.submitAnswer('s4', 'DEMO', 'B');
     gm.submitAnswer('s5', 'DEMO', 'B');
@@ -188,11 +202,11 @@ export function buildDevPreview(scene: PreviewScene): {
       const rSocks = rd.responderIds.map((id) => socketById.get(id)!);
       gm.submitChallengerChoice(cSock, 'DEMO', `お題${r}-1`, '案A');
       gm.submitBalancerChoice(bSock, 'DEMO', '案B');
+      gm.submitChallengerChoice(cSock, 'DEMO', `お題${r}-2`, '案C');
+      gm.submitBalancerChoice(bSock, 'DEMO', '案D');
       gm.submitAnswer(rSocks[0], 'DEMO', 'A');
       gm.submitAnswer(rSocks[1], 'DEMO', 'B');
       gm.submitAnswer(rSocks[2], 'DEMO', 'A');
-      gm.submitChallengerChoice(cSock, 'DEMO', `お題${r}-2`, '案C');
-      gm.submitBalancerChoice(bSock, 'DEMO', '案D');
       gm.submitAnswer(rSocks[0], 'DEMO', 'B');
       gm.submitAnswer(rSocks[1], 'DEMO', 'A');
       gm.submitAnswer(rSocks[2], 'DEMO', 'B');
@@ -212,10 +226,9 @@ export function buildDevPreview(scene: PreviewScene): {
 
     gm.submitChallengerChoice(cSock5, 'DEMO', '朝ごはんといえば', 'シリアル');
     gm.submitBalancerChoice(bSock5, 'DEMO', '白米');
-    for (const rs of rSocks5) gm.submitAnswer(rs, 'DEMO', 'B');
-
     gm.submitChallengerChoice(cSock5, 'DEMO', '嬉しいプレゼント', '観葉植物');
     gm.submitBalancerChoice(bSock5, 'DEMO', '現金');
+    for (const rs of rSocks5) gm.submitAnswer(rs, 'DEMO', 'B');
     for (const rs of rSocks5) gm.submitAnswer(rs, 'DEMO', 'B');
 
     // Challenger gets 2 right then misses 1 -> Act 2 B-Overweight slams scale & drops Alice 3 -> 2 pt (-1 PT)!
@@ -250,6 +263,26 @@ export function buildDevPreview(scene: PreviewScene): {
 
   gm.submitChallengerChoice('s1', 'DEMO', '好きな色', '黒');
 
+  if (scene === 'player_write_t2') {
+    // Challenger immediately writing Theme 2 while Balancer has NOT finished B1 yet!
+    const playerId = p1.ok ? p1.playerId : null;
+    const roomState = gm.getPublicState('DEMO')!;
+    const personal = playerId ? gm.getPersonalState('DEMO', playerId) : null;
+    gm.destroy();
+    return {
+      session: {
+        roomCode: 'DEMO',
+        role: 'player',
+        playerId,
+        playerName: 'アリス',
+        token: 'demo',
+        isHost: false,
+      },
+      roomState,
+      personal,
+    };
+  }
+
   if (scene === 'player_balancer') {
     const playerId = p2.ok ? p2.playerId : null;
     const roomState = gm.getPublicState('DEMO')!;
@@ -270,6 +303,29 @@ export function buildDevPreview(scene: PreviewScene): {
   }
 
   gm.submitBalancerChoice('s2', 'DEMO', '青');
+  gm.submitChallengerChoice('s1', 'DEMO', '休みができたら何がしたい？', '旅行');
+
+  if (scene === 'player_balancer_t2') {
+    // Balancer writing Theme 2 B with Theme 1 recap pill
+    const playerId = p2.ok ? p2.playerId : null;
+    const roomState = gm.getPublicState('DEMO')!;
+    const personal = playerId ? gm.getPersonalState('DEMO', playerId) : null;
+    gm.destroy();
+    return {
+      session: {
+        roomCode: 'DEMO',
+        role: 'player',
+        playerId,
+        playerName: 'ボブ',
+        token: 'demo',
+        isHost: false,
+      },
+      roomState,
+      personal,
+    };
+  }
+
+  gm.submitBalancerChoice('s2', 'DEMO', '爆睡');
 
   if (scene === 'gm_theme_answer') {
     gm.submitAnswer('s4', 'DEMO', 'A');
@@ -305,9 +361,6 @@ export function buildDevPreview(scene: PreviewScene): {
   gm.submitAnswer('s4', 'DEMO', 'A');
   gm.submitAnswer('s5', 'DEMO', 'B');
 
-  gm.submitChallengerChoice('s1', 'DEMO', '休みができたら何がしたい？', '旅行');
-  gm.submitBalancerChoice('s2', 'DEMO', '爆睡');
-
   // For gm_fail: Theme 2 = A, A, B => Total 4A : 2B (unbalanced!)
   // For all other scenes: Theme 2 = A, B, B => Total 3A : 3B (50/50!)
   gm.submitAnswer('s3', 'DEMO', 'A');
@@ -321,6 +374,72 @@ export function buildDevPreview(scene: PreviewScene): {
   gm.declareAndFlipCard('s1', 'DEMO', `t1:${p3Id}`, 'A');
   gm.declareAndFlipCard('s1', 'DEMO', `t1:${p5Id}`, 'B');
   gm.declareAndFlipCard('s1', 'DEMO', `t1:${p4Id}`, 'A');
+
+  if (scene === 'gm_remaining_reach' || scene === 'player_remaining_reach') {
+    gm.destroy();
+    const stepGm = new GameManager(
+      { onRoomUpdate: () => {}, onSoundCue: () => {} },
+      { revealSuspenseMs: 1050 }
+    );
+    stepGm.createRoom('host-gm', 'GM', 'monitor', { cycles: 1, balancerPoints: 3 }, 'DEMO');
+    const sp1 = stepGm.joinRoom('s1', 'DEMO', 'アリス');
+    stepGm.joinRoom('s2', 'DEMO', 'ボブ');
+    const sp3 = stepGm.joinRoom('s3', 'DEMO', 'チャーリー');
+    const sp4 = stepGm.joinRoom('s4', 'DEMO', 'デイブ');
+    const sp5 = stepGm.joinRoom('s5', 'DEMO', 'エヴァ');
+    const s3Id = sp3.ok ? sp3.playerId : '';
+    const s4Id = sp4.ok ? sp4.playerId : '';
+    const s5Id = sp5.ok ? sp5.playerId : '';
+
+    stepGm.startGame('host-gm', 'DEMO');
+    stepGm.proceedFromIntro('s1', 'DEMO');
+    stepGm.submitChallengerChoice('s1', 'DEMO', '好きな色', '黒');
+    stepGm.submitBalancerChoice('s2', 'DEMO', '青');
+    stepGm.submitChallengerChoice('s1', 'DEMO', '休みができたら何がしたい？', '旅行');
+    stepGm.submitBalancerChoice('s2', 'DEMO', '爆睡');
+    stepGm.submitAnswer('s3', 'DEMO', 'A');
+    stepGm.submitAnswer('s4', 'DEMO', 'A');
+    stepGm.submitAnswer('s5', 'DEMO', 'B');
+    stepGm.submitAnswer('s3', 'DEMO', 'A');
+    stepGm.submitAnswer('s4', 'DEMO', 'B');
+    stepGm.submitAnswer('s5', 'DEMO', 'B');
+
+    stepGm.declareAndFlipCard('s1', 'DEMO', `t1:${s3Id}`, 'A');
+    stepGm.flushPendingReveal('DEMO');
+    stepGm.declareAndFlipCard('s1', 'DEMO', `t1:${s5Id}`, 'B');
+    stepGm.flushPendingReveal('DEMO');
+    stepGm.declareAndFlipCard('s1', 'DEMO', `t1:${s4Id}`, 'A');
+    stepGm.flushPendingReveal('DEMO');
+    // Miss on 4th card (t2:s4 actual B, predicted A) -> 2 remaining (t2:s3=A, t2:s5=B)
+    stepGm.declareAndFlipCard('s1', 'DEMO', `t2:${s4Id}`, 'A');
+    stepGm.flushPendingReveal('DEMO');
+
+    // Start sequential reveal and step right up to final 50:50 REACH card (3A:2B, needing B!)
+    stepGm.revealAllRemainingCards('s1', 'DEMO');
+    stepGm.flushNextRemainingReveal('DEMO'); // flip t2:s3 (A) -> 3A:2B
+    stepGm.flushNextRemainingReveal('DEMO'); // enter anticipation on final card t2:s5!
+
+    const roomState = stepGm.getPublicState('DEMO')!;
+    const playerId = sp1.ok ? sp1.playerId : null;
+    const personal = playerId ? stepGm.getPersonalState('DEMO', playerId) : null;
+    stepGm.destroy();
+
+    if (scene === 'player_remaining_reach') {
+      return {
+        session: {
+          roomCode: 'DEMO',
+          role: 'player',
+          playerId,
+          playerName: 'アリス',
+          token: 'demo',
+          isHost: false,
+        },
+        roomState,
+        personal,
+      };
+    }
+    return { session: monitorSession, roomState, personal: null };
+  }
 
   if (scene === 'gm_suspense_hot' || scene === 'player_suspense_hot') {
     gm.destroy();
@@ -342,11 +461,11 @@ export function buildDevPreview(scene: PreviewScene): {
     hotGm.proceedFromIntro('s1', 'DEMO');
     hotGm.submitChallengerChoice('s1', 'DEMO', '好きな色', '黒');
     hotGm.submitBalancerChoice('s2', 'DEMO', '青');
+    hotGm.submitChallengerChoice('s1', 'DEMO', '休みができたら何がしたい？', '旅行');
+    hotGm.submitBalancerChoice('s2', 'DEMO', '爆睡');
     hotGm.submitAnswer('s3', 'DEMO', 'A');
     hotGm.submitAnswer('s4', 'DEMO', 'A');
     hotGm.submitAnswer('s5', 'DEMO', 'B');
-    hotGm.submitChallengerChoice('s1', 'DEMO', '休みができたら何がしたい？', '旅行');
-    hotGm.submitBalancerChoice('s2', 'DEMO', '爆睡');
     hotGm.submitAnswer('s3', 'DEMO', 'A');
     hotGm.submitAnswer('s4', 'DEMO', 'B');
     hotGm.submitAnswer('s5', 'DEMO', 'B');
@@ -535,11 +654,11 @@ export function buildDevPreview(scene: PreviewScene): {
       const rSocks = rd.responderIds.map((id) => socketById.get(id)!);
       gm.submitChallengerChoice(cSock, 'DEMO', `お題${r}-1`, '案A');
       gm.submitBalancerChoice(bSock, 'DEMO', '案B');
+      gm.submitChallengerChoice(cSock, 'DEMO', `お題${r}-2`, '案C');
+      gm.submitBalancerChoice(bSock, 'DEMO', '案D');
       gm.submitAnswer(rSocks[0], 'DEMO', 'A');
       gm.submitAnswer(rSocks[1], 'DEMO', 'B');
       gm.submitAnswer(rSocks[2], 'DEMO', r % 2 === 0 ? 'A' : 'B');
-      gm.submitChallengerChoice(cSock, 'DEMO', `お題${r}-2`, '案C');
-      gm.submitBalancerChoice(bSock, 'DEMO', '案D');
       gm.submitAnswer(rSocks[0], 'DEMO', 'B');
       gm.submitAnswer(rSocks[1], 'DEMO', 'A');
       gm.submitAnswer(rSocks[2], 'DEMO', r % 2 === 0 ? 'B' : 'A');

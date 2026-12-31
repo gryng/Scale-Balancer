@@ -9,6 +9,7 @@ interface TabletopCardProps {
   isSuspense?: boolean;
   suspenseTier?: 0 | 1 | 2 | 3;
   suspenseDurationMs?: number;
+  suspenseLabel?: string;
   justRevealed?: boolean;
   interactive?: boolean;
   tiltDeg?: number;
@@ -24,6 +25,7 @@ export const TabletopCard: React.FC<TabletopCardProps> = ({
   isSuspense = false,
   suspenseTier = 0,
   suspenseDurationMs,
+  suspenseLabel,
   justRevealed = false,
   interactive = false,
   tiltDeg = 0,
@@ -96,7 +98,7 @@ export const TabletopCard: React.FC<TabletopCardProps> = ({
               }}
             >
               {isSuspense
-                ? 'オープン中…'
+                ? suspenseLabel ?? 'オープン中…'
                 : isSelected
                   ? '✦ 選択中'
                   : interactive
